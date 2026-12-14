@@ -1,0 +1,9 @@
+{
+  "appId": "com.kotanusa.game",
+  "appName": "Kota Nusa",
+  "webDir": "www",
+  "backgroundColor": "#2b2623",
+  "android": {
+    "allowMixedContent": false
+  }
+}
