@@ -1,0 +1,60 @@
+name: Build APK Kota Nusa
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('package.json') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      - name: Pasang dependensi
+        run: npm install --no-audit --no-fund
+
+      - name: Buat proyek Android
+        run: |
+          [ -d android ] || npx cap add android
+          chmod +x patch-android.sh
+          ./patch-android.sh
+          npx cap sync android
+
+      - name: Build APK debug (ulang sampai 3x bila unduhan Gradle gagal)
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          for i in 1 2 3; do
+            ./gradlew assembleDebug --no-daemon --stacktrace && exit 0
+            echo "Percobaan $i gagal, mengulang..."; sleep 20
+          done
+          exit 1
+
+      - name: Ganti nama APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk KotaNusa-v7.0.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KotaNusa-APK
+          path: KotaNusa-v7.0.apk
+          retention-days: 30
