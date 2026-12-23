@@ -3273,9 +3273,98 @@ function speckle(c, key) {
   g.putImageData(im, 0, 0);
 }
 let bK = 1, offX = 0, offY = 0;
+/* uji 14: sprite digambar GPU. Semua sprite masuk lembar atlas 2048 (maks 8), lalu digambar sekaligus di kanvas tanah. */
+const SG = { pref: true, on: false, used: false, gl: null, pages: [], map: new Map(), v: new Float32Array(10 * 6 * 4096), n: 0, box: [], calls: 0, fail: '' };
+try { SG.pref = localStorage.getItem('kotaNusa.sgl') !== '0'; } catch (e) {}
+SG.set = function (v) { this.pref = !!v; try { localStorage.setItem('kotaNusa.sgl', v ? '1' : '0'); } catch (e) {} };
+SG.init = function (gl) {
+  const sh = (t, src) => { const o = gl.createShader(t); gl.shaderSource(o, src); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; };
+  let pick = ''; for (let i = 0; i < 8; i++) pick += 'if(p==' + i + ')c=texture(uA[' + i + '],vT);';
+  const p = gl.createProgram();
+  gl.attachShader(p, sh(gl.VERTEX_SHADER, '#version 300 es\nlayout(location=0)in vec2 aP;layout(location=1)in vec2 aT;layout(location=2)in vec3 aQ;layout(location=3)in vec3 aC;uniform vec2 uR;out vec2 vT;out vec3 vQ;out vec3 vC;void main(){vT=aT;vQ=aQ;vC=aC;gl_Position=vec4(aP.x/uR.x*2.-1.,1.-aP.y/uR.y*2.,0.,1.);}'));
+  gl.attachShader(p, sh(gl.FRAGMENT_SHADER, '#version 300 es\nprecision highp float;uniform sampler2D uA[8];in vec2 vT;in vec3 vQ;in vec3 vC;out vec4 o;void main(){int p=int(floor(vQ.x+.5));vec4 c=vec4(vC,1.);' + pick + 'c*=vQ.y;if(vQ.z>.5)c.a=0.;o=c;}'));
+  gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  this.gl = gl; this.prog = p; this.uR = gl.getUniformLocation(p, 'uR'); this.pages = []; this.map = new Map(); this.n = 0;
+  gl.useProgram(p); gl.uniform1iv(gl.getUniformLocation(p, 'uA[0]'), [0, 1, 2, 3, 4, 5, 6, 7]);
+  this.vao = gl.createVertexArray(); this.vb = gl.createBuffer(); gl.bindVertexArray(this.vao); gl.bindBuffer(gl.ARRAY_BUFFER, this.vb);
+  [[2, 0], [2, 8], [3, 16], [3, 28]].forEach((a, i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, a[0], gl.FLOAT, false, 40, a[1]); });
+  gl.bindVertexArray(null);
+};
+SG.begin = function () {
+  this.on = false; this.used = false; this.n = 0; this.box.length = 0; this.calls = 0;
+  if (!this.pref || !GLR.on || GLR.lost || !GLR.gl) return;
+  try { if (this.gl !== GLR.gl) this.init(GLR.gl); this.on = this.used = true; }
+  catch (e) { this.fail = String(e.message || e); this.pref = false; console.error(this.fail); }
+};
+SG.place = function (c, smooth) {
+  const gl = this.gl, w = c.width + 2, h = c.height + 2, S = 2048;
+  if (w > S || h > S) return null;
+  for (let pass = 0; pass < 2; pass++) {
+    for (let k = 0; k <= this.pages.length && k < 8; k++) {
+      let P = this.pages[k];
+      if (!P) {
+        P = this.pages[k] = { t: gl.createTexture(), smooth, sh: [], y: 0 };
+        gl.activeTexture(gl.TEXTURE0 + k); gl.bindTexture(gl.TEXTURE_2D, P.t);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, S, S, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        const f = smooth ? gl.LINEAR : gl.NEAREST;
+        for (const [n, v] of [[gl.TEXTURE_MIN_FILTER, f], [gl.TEXTURE_MAG_FILTER, f], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, n, v);
+      }
+      if (P.smooth !== smooth) continue;
+      let r = P.sh.find(r => h <= r.h && h > r.h * .75 && r.x + w <= S);
+      if (!r && P.y + h <= S) { r = { x: 0, y: P.y, h }; P.sh.push(r); P.y += h; }
+      if (!r) continue;
+      const e = { k, x: r.x + 1, y: r.y + 1, w: c.width, h: c.height }; r.x += w;
+      gl.activeTexture(gl.TEXTURE0 + k); gl.bindTexture(gl.TEXTURE_2D, P.t);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, e.x, e.y, gl.RGBA, gl.UNSIGNED_BYTE, c);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.activeTexture(gl.TEXTURE0);
+      this.map.set(c, e); return e;
+    }
+    /* atlas penuh: gambar yang sudah antre, kosongkan, isi ulang */
+    this.flush(); for (const P of this.pages) gl.deleteTexture(P.t); this.pages = []; this.map.clear();
+  }
+  return null;
+};
+SG.quad = function (x, y, w, h, u0, v0, u1, v1, page, al, add, r, g, b) {
+  if ((this.n + 6) * 10 > this.v.length) this.flush();
+  const v = this.v; let o = this.n * 10;
+  for (const [i, j] of [[0, 0], [1, 0], [0, 1], [0, 1], [1, 0], [1, 1]]) {
+    v[o++] = x + i * w; v[o++] = y + j * h; v[o++] = i ? u1 : u0; v[o++] = j ? v1 : v0; v[o++] = page; v[o++] = al; v[o++] = add; v[o++] = r; v[o++] = g; v[o++] = b;
+  }
+  this.n += 6;
+};
+SG.img = function (c, x, y, w, h, al, add, smooth) {
+  const e = this.map.get(c) || this.place(c, !!smooth); if (!e) return false;
+  this.quad(x, y, w, h, e.x / 2048, e.y / 2048, (e.x + e.w) / 2048, (e.y + e.h) / 2048, e.k, al, add, 0, 0, 0); return true;
+};
+SG.tint = function (r, g, b, a) { this.quad(0, 0, cv.width, cv.height, 0, 0, 0, 0, -1, a, 0, r / 255, g / 255, b / 255); };
+/* kotak efek kanvas 2D (asap, api, peringatan, konstruksi): sprite yang lebih depan harus menghapusnya */
+SG.fx = function (x, y, rx, up, down) { if (this.on) this.box.push(bK * (x - rx - cam.x) + offX, bK * (y - up - cam.y) + offY, bK * (x + rx - cam.x) + offX, bK * (y + down - cam.y) + offY); };
+SG.flush = function () {
+  const gl = this.gl; if (!this.n) return;
+  const dep = gl.isEnabled(gl.DEPTH_TEST);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, GLR.cvs.width, GLR.cvs.height);
+  gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  gl.useProgram(this.prog); gl.uniform2f(this.uR, cv.width, cv.height);
+  this.pages.forEach((P, k) => { gl.activeTexture(gl.TEXTURE0 + k); gl.bindTexture(gl.TEXTURE_2D, P.t); });
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindVertexArray(this.vao); gl.bindBuffer(gl.ARRAY_BUFFER, this.vb); gl.bufferData(gl.ARRAY_BUFFER, this.v.subarray(0, this.n * 10), gl.DYNAMIC_DRAW);
+  gl.drawArrays(gl.TRIANGLES, 0, this.n); gl.bindVertexArray(null);
+  gl.disable(gl.BLEND); if (dep) gl.enable(gl.DEPTH_TEST);
+  this.n = 0; this.calls++;
+};
 function blit(sp, wx, wy, k = 1) {
   const s = bK / SSA * k;
-  ctx.drawImage(sp.c, Math.round(bK * (wx - cam.x) + offX) - Math.round(sp.axp * s), Math.round(bK * (wy - cam.y) + offY) - Math.round(sp.ayp * s), Math.round(sp.wp * s), Math.round(sp.hp * s));
+  const x = Math.round(bK * (wx - cam.x) + offX) - Math.round(sp.axp * s), y = Math.round(bK * (wy - cam.y) + offY) - Math.round(sp.ayp * s), w = Math.round(sp.wp * s), h = Math.round(sp.hp * s);
+  if (SG.on && SG.img(sp.c, x, y, w, h, 1, 0)) {
+    const b = SG.box;
+    for (let i = 0; i < b.length; i += 4) if (x < b[i + 2] && x + w > b[i] && y < b[i + 3] && y + h > b[i + 1]) {
+      const op = ctx.globalCompositeOperation; ctx.globalCompositeOperation = 'destination-out'; ctx.drawImage(sp.c, x, y, w, h); ctx.globalCompositeOperation = op; break;
+    }
+    return;
+  }
+  ctx.drawImage(sp.c, x, y, w, h);
 }
 function fr(wx, wy, ww, hh) {
   ctx.fillRect(Math.round(bK * (wx - cam.x) + offX), Math.round(bK * (wy - cam.y) + offY), Math.max(1, Math.round(ww * bK)), Math.max(1, Math.round(hh * bK)));
@@ -3411,13 +3500,23 @@ function drawConstruct(sp, old, cx, cy, p, seed) {
 /* ikon peringatan di atas bangunan zona yang bermasalah */
 function drawWarn(cx, cy, L, code) {
   if (bK < .45) return;
-  const X = Math.round(bK * (cx - cam.x) + offX), Y = Math.round(bK * (cy - cam.y) + offY - (10 + L * 18) * bK + Math.sin(tms * 3) * 1.2 * bK), r = 4.6 * bK;
-  ctx.fillStyle = '#16191f'; ctx.beginPath(); ctx.arc(X, Y, r + 1.6 * bK, 0, 6.3); ctx.fill();
-  ctx.fillStyle = ['', '#e5483a', '#f2c230', '#4aa3e0', '#8a7a68', '#f08a30', '#8d98a4'][code]; ctx.beginPath(); ctx.arc(X, Y, r, 0, 6.3); ctx.fill();
-  ctx.fillStyle = code === 2 ? '#2a2108' : '#fff'; 
-  if (code === 2) { ctx.beginPath(); ctx.moveTo(X + 1.5 * bK, Y - 3.2 * bK); ctx.lineTo(X - 2 * bK, Y + .6 * bK); ctx.lineTo(X - .2 * bK, Y + .6 * bK); ctx.lineTo(X - 1.5 * bK, Y + 3.2 * bK); ctx.lineTo(X + 2.8 * bK, Y - .6 * bK); ctx.lineTo(X + .2 * bK, Y - .6 * bK); ctx.closePath(); ctx.fill(); }
-  else if (code === 3) { ctx.beginPath(); ctx.moveTo(X, Y - 3.2 * bK); ctx.quadraticCurveTo(X + 2.6 * bK, Y + .5 * bK, X, Y + 2.8 * bK); ctx.quadraticCurveTo(X - 2.6 * bK, Y + .5 * bK, X, Y - 3.2 * bK); ctx.fill(); }
-  else { ctx.fillRect(X - .7 * bK, Y - 3 * bK, 1.4 * bK, 3.8 * bK); ctx.fillRect(X - .7 * bK, Y + 1.5 * bK, 1.4 * bK, 1.4 * bK); }
+  const X = Math.round(bK * (cx - cam.x) + offX), Y = Math.round(bK * (cy - cam.y) + offY - (10 + L * 18) * bK + Math.sin(tms * 3) * 1.2 * bK);
+  if (SG.on) {
+    let c = warnCv[code];
+    if (!c) { c = warnCv[code] = document.createElement('canvas'); c.width = c.height = 42; warnIcon(c.getContext('2d'), 21, 21, 3, code); }
+    const w = 14 * bK; SG.img(c, X - w / 2, Y - w / 2, w, w, 1, 0, true); return;
+  }
+  warnIcon(ctx, X, Y, bK, code);
+}
+const warnCv = [];
+function warnIcon(g, X, Y, bK, code) {
+  const r = 4.6 * bK;
+  g.fillStyle = '#16191f'; g.beginPath(); g.arc(X, Y, r + 1.6 * bK, 0, 6.3); g.fill();
+  g.fillStyle = ['', '#e5483a', '#f2c230', '#4aa3e0', '#8a7a68', '#f08a30', '#8d98a4'][code]; g.beginPath(); g.arc(X, Y, r, 0, 6.3); g.fill();
+  g.fillStyle = code === 2 ? '#2a2108' : '#fff'; 
+  if (code === 2) { g.beginPath(); g.moveTo(X + 1.5 * bK, Y - 3.2 * bK); g.lineTo(X - 2 * bK, Y + .6 * bK); g.lineTo(X - .2 * bK, Y + .6 * bK); g.lineTo(X - 1.5 * bK, Y + 3.2 * bK); g.lineTo(X + 2.8 * bK, Y - .6 * bK); g.lineTo(X + .2 * bK, Y - .6 * bK); g.closePath(); g.fill(); }
+  else if (code === 3) { g.beginPath(); g.moveTo(X, Y - 3.2 * bK); g.quadraticCurveTo(X + 2.6 * bK, Y + .5 * bK, X, Y + 2.8 * bK); g.quadraticCurveTo(X - 2.6 * bK, Y + .5 * bK, X, Y - 3.2 * bK); g.fill(); }
+  else { g.fillRect(X - .7 * bK, Y - 3 * bK, 1.4 * bK, 3.8 * bK); g.fillRect(X - .7 * bK, Y + 1.5 * bK, 1.4 * bK, 1.4 * bK); }
 }
 
 function drawFlames(cx, cy, seed) {
@@ -3440,8 +3539,10 @@ function drawSmoke(sx, sy, list, dark) {
     const base = P(sx, sy, dx, dy, z);
     for (let k = 0; k < 4; k++) {
       const t = (((tms * .3 + k / 4 + dx * 2) % 1) + 1) % 1, sz = Math.round(3 + t * 9);
+      const wx = Math.round((base[0] + t * 14 + Math.sin(t * 6 + k) * 2) * SSA) * AP, wy = Math.round((base[1] - t * 30) * SSA) * AP;
+      if (SG.on) { SG.quad(Math.round(bK * (wx - cam.x) + offX), Math.round(bK * (wy - cam.y) + offY), Math.max(1, Math.round(sz * AP * bK)), Math.max(1, Math.round(sz * AP * bK)), 0, 0, 0, 0, -1, .6 * (1 - t), 0, dark ? 70 / 255 : 235 / 255, dark ? 70 / 255 : 235 / 255, dark ? 74 / 255 : 235 / 255); continue; }
       ctx.fillStyle = (dark ? 'rgba(70,70,74,' : 'rgba(235,235,235,') + (.6 * (1 - t)) + ')';
-      fr(Math.round((base[0] + t * 14 + Math.sin(t * 6 + k) * 2) * SSA) * AP, Math.round((base[1] - t * 30) * SSA) * AP, sz * AP, sz * AP);
+      fr(wx, wy, sz * AP, sz * AP);
     }
   }
 }
@@ -4598,7 +4699,7 @@ PT.stats = function (st) {
 PT.info = function () {
   let gpu = '';
   try { if (GLR.gl) { const x = GLR.gl.getExtension('WEBGL_debug_renderer_info'); gpu = String(GLR.gl.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : GLR.gl.RENDERER)); } } catch (e) {}
-  return (this.demo ? 'Kota ramai · ' : 'Kotaku · ') + (GLR.on ? 'WebGL2 ' + ['', 'Rendah', 'Sedang', 'Tinggi'][GLR.pref] : 'Klasik') + ' · ' + cv.width + 'x' + cv.height + ' · peta ' + N + ' · zoom ' + (this.base.z * dpr / SSA).toFixed(2) + (gpu ? ' · ' + gpu : '');
+  return (this.demo ? 'Kota ramai · ' : 'Kotaku · ') + 'Sprite ' + (SG.pref && GLR.on ? 'GPU' : 'Lama') + ' · ' + (GLR.on ? 'WebGL2 ' + ['', 'Rendah', 'Sedang', 'Tinggi'][GLR.pref] : 'Klasik') + ' · ' + cv.width + 'x' + cv.height + ' · peta ' + N + ' · zoom ' + (this.base.z * dpr / SSA).toFixed(2) + (gpu ? ' · ' + gpu : '');
 };
 PT.end = function (cancel) {
   if (!this.on) return;
@@ -4623,6 +4724,7 @@ function render(now, runSim) {
   bK = dpr * cam.z; offX = dpr * vw / 2; offY = dpr * vh / 2;
   setI(); ctx.imageSmoothingEnabled = false;
   if (GLR.on) { GLR.frame(); ctx.clearRect(0, 0, cv.width, cv.height); } else { ctx.fillStyle = window.__bg || '#19606b'; ctx.fillRect(0, 0, cv.width, cv.height); }
+  SG.begin();
 
   const c1 = screenToTileFlat(0, 0), c2 = screenToTileFlat(vw, 0), c3 = screenToTileFlat(0, vh), c4 = screenToTileFlat(vw, vh);
   /* saat layar muat aktif area digambar lebih lebar (margin 5 petak) supaya semua petak di sekitar layar sudah jadi saat layar dibuka */
@@ -4704,10 +4806,10 @@ function render(now, runSim) {
       if (cn) {
         const pr = (tms - cn.t0) / cn.dur;
         if (pr >= 1 || sp === EMPTY_SP) consAt.delete(i);
-        else { drawConstruct(sp, cn.from ? zoneSprite(t, cn.from, vr[i]) : null, cx, cy, pr, i); continue; }
+        else { const was = SG.on; SG.on = false; drawConstruct(sp, cn.from ? zoneSprite(t, cn.from, vr[i]) : null, cx, cy, pr, i); SG.on = was; SG.fx(cx, cy, sp.wp / SSA + 30, sp.hp / SSA + 60, 40); continue; }
       }
       blit(sp, cx, cy);
-      if (t >= T_R && t <= T_I && lvl[i] && !fire[i]) { const pc = zoneProblem(i); if (pc && !PT.demo) drawWarn(cx, cy, lvl[i], pc); }
+      if (t >= T_R && t <= T_I && lvl[i] && !fire[i]) { const pc = zoneProblem(i); if (pc && !PT.demo) { drawWarn(cx, cy, lvl[i], pc); } }
       if (night && sp.lights.length) {
         if (glowBake) glowQ.push(sp, cx, cy);
         else for (const L of sp.lights) lightsQ.push(cx - sp.ax + L[0], cy - sp.ay + L[1], L[2]);
@@ -4717,11 +4819,12 @@ function render(now, runSim) {
       if (key && SMOKE[key] && !(t === T_B && org[i] !== i && BLD[bid[i]].w === 1)) {
         if (key === 'pltu') drawSmoke(cx, cy, SMOKE[key], true); else drawSmoke(cx, cy, SMOKE[key], false);
       }
-      if (fire[i]) drawFlames(px, py + TH / 2 + 2, i);
-      if (t === T_B && BLD[bid[i]].w === 2) { const o = org[i]; for (const j of [o, o + 1, o + N, o + N + 1]) if (j !== i && fire[j]) drawFlames(pxOf(j % N, (j / N) | 0), pyH(j % N, (j / N) | 0) + TH / 2 + 2, j); }
+      if (fire[i]) { drawFlames(px, py + TH / 2 + 2, i); SG.fx(px, py, 45, 90, 30); }
+      if (t === T_B && BLD[bid[i]].w === 2) { const o = org[i]; for (const j of [o, o + 1, o + N, o + N + 1]) if (j !== i && fire[j]) { const fx2 = pxOf(j % N, (j / N) | 0), fy2 = pyH(j % N, (j / N) | 0); drawFlames(fx2, fy2 + TH / 2 + 2, j); SG.fx(fx2, fy2, 45, 90, 30); } }
     }
   }
 
+  SG.on = false;
   setW();
   /* bayangan awan yang melintas pelan */
   if (nightF < .6 && PT.skip !== 'efek') {
@@ -4760,9 +4863,16 @@ function render(now, runSim) {
   /* siang-malam: senja hangat, malam biru, cahaya jendela dan lampu */
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   const dusk = clamp((.62 - dayF) / .2, 0, 1) * (dayF > .42 ? 1 : 0);
+  if (SG.used) { ctx.globalCompositeOperation = 'source-atop'; if (dusk > 0) SG.tint(255, 140, 60, dusk * .13); if (nightF > 0) SG.tint(10, 18, 70, nightF * .5); }
   if (dusk > 0) { ctx.fillStyle = 'rgba(255,140,60,' + (dusk * .13) + ')'; ctx.fillRect(0, 0, vw, vh); }
   if (nightF > 0) { ctx.fillStyle = 'rgba(10,18,70,' + (nightF * .5) + ')'; ctx.fillRect(0, 0, vw, vh); }
-  if (nightF > .12 && (lightsQ.length || glowQ.length)) {
+  ctx.globalCompositeOperation = 'source-over';
+  if (SG.used && nightF > .12) {
+    const at = (x, y, w, h, c, al) => SG.img(c, bK * (x - cam.x) + offX, bK * (y - cam.y) + offY, w * bK, h * bK, al, 1, true);
+    for (let k = 0; k < lightsQ.length; k += 3) { const r = lightsQ[k + 2] * 2.7; at(lightsQ[k] - r / 2, lightsQ[k + 1] - r / 2, r, r, glow(), .7 * nightF); }
+    for (let k = 0; k < glowQ.length; k += 3) { const sp = glowQ[k], g = glowOf(sp); at(glowQ[k + 1] - sp.ax + g.x, glowQ[k + 2] - sp.ay + g.y, g.w, g.h, g.c, nightF); }
+  }
+  if (!SG.used && nightF > .12 && (lightsQ.length || glowQ.length)) {
     setW();
     ctx.globalCompositeOperation = 'lighter';
     const gl = glow(); ctx.globalAlpha = .7 * nightF;
@@ -4781,6 +4891,7 @@ function render(now, runSim) {
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
   }
+  if (SG.used) SG.flush();
   const wdt = Math.min(.1, Math.max(0, tms - wxLast)); wxLast = tms;
   if (PT.skip !== 'efek') drawRain(wdt);
   /* vinyet halus supaya mata tertuju ke tengah peta */
@@ -5795,6 +5906,7 @@ function menuSet(b) {
   seg('Grafik', [['0', 'Klasik'], ['1', 'Rendah'], ['2', 'Sedang'], ['3', 'Tinggi']], String(GLR.pref), v => GLR.setPref(+v));
   seg('Cache tanah', [['1', 'Hidup'], ['0', 'Mati']], GLR.cacheOn ? '1' : '0', v => GLR.setCache(v === '1'));
   seg('Zoom ringan', [['1', 'Hidup'], ['0', 'Mati']], GLR.zoomLite ? '1' : '0', v => GLR.setZoomLite(v === '1'));
+  seg('Sprite GPU', [['1', 'Baru'], ['0', 'Lama']], SG.pref ? '1' : '0', v => SG.set(v === '1'));
   seg('Cahaya malam', [['1', 'Ringan'], ['0', 'Lama']], glowBake ? '1' : '0', v => setGlowBake(v === '1'));
   seg('Info performa', [['0', 'Mati'], ['1', 'Hidup']], PERF.on ? '1' : '0', v => perfSet(v === '1'));
   seg('Dunia uji', [['1', 'Kota ramai'], ['0', 'Kotaku']], PT.ramai ? '1' : '0', v => PT.setWorld(v === '1'));
@@ -5939,7 +6051,7 @@ async function saveGame(force, bk) {
   if (!force && !dirty.save) return;
   dirty.save = false; lastSave = now;
   let json;
-  try { const p = pack(); json = JSON.stringify(p); rotateBackup(localStorage.getItem(SAVE_KEY), bk); localStorage.setItem(SAVE_KEY, json); localSavedAt = p.t; } catch (e) { json = null; }
+  try { const p = pack(); json = JSON.stringify(p); rotateBackup(localStorage.getItem(SAVE_KEY), bk); localStorage.setItem(SAVE_KEY, json); localSavedAt = p.t; } catch (e) { json = null; toast('Gagal menyimpan di HP. Penyimpanan mungkin penuh.', ''); }
   if (json && SLOT === 0 && cloud.ready && (force || now - cloud.last > 25000)) await cloudWrite(json, localSavedAt);
 }
 function saveStatusText() {
