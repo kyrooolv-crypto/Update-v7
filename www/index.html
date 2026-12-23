@@ -4318,6 +4318,10 @@ GLR.palette = function () {
 };
 /* ---- cache tanah: medan diam disimpan di tekstur bergulir; hanya bagian yang baru terlihat atau berubah yang digambar ulang. Air digambar tiap bingkai di bawahnya (piksel air di cache berlubang) ---- */
 const GLR_CM = 48; /* tepi cadangan di luar layar (piksel) */
+/* selama zoom bergerak: cache lama diregangkan; yang tidak tertutup (tepi, air) digambar langsung */
+GLR.zoomLite = true;
+try { GLR.zoomLite = localStorage.getItem('kotaNusa.zoom') !== '0'; } catch (e) {}
+GLR.setZoomLite = function (v) { this.zoomLite = !!v; try { localStorage.setItem('kotaNusa.zoom', v ? '1' : '0'); } catch (e) {} this.invalidate(); };
 GLR.setCache = function (v) { this.cacheOn = !!v; try { localStorage.setItem('kotaNusa.cache', v ? '1' : '0'); } catch (e) {} this.invalidate(); };
 GLR.invalidate = function () { if (this.C) this.C.valid = null; this.dirtyW.length = 0; };
 GLR.dirtyTiles = function (xa, ya, xb, yb) { /* petak [xa,xb) x [ya,yb) menjadi kotak dunia */
@@ -4335,10 +4339,10 @@ GLR.cacheSetup = function (W, H) {
     const mk = (t, src) => { const sh = gl.createShader(t); gl.shaderSource(sh, src); gl.compileShader(sh); if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh)); return sh; };
     try {
       const p = gl.createProgram();
-      gl.attachShader(p, mk(gl.VERTEX_SHADER, '#version 300 es\nvoid main(){ vec2 p=vec2(float((gl_VertexID<<1)&2), float(gl_VertexID&2)); gl_Position=vec4(p*2.-1.,0.,1.); }'));
-      gl.attachShader(p, mk(gl.FRAGMENT_SHADER, '#version 300 es\nprecision highp float; precision highp int;\nuniform sampler2D uC; uniform ivec2 uOff; uniform ivec2 uSize; out vec4 oC;\nvoid main(){ vec4 c=texelFetch(uC,(ivec2(gl_FragCoord.xy)+uOff)%uSize,0); if(c.a<.5) discard; oC=vec4(c.rgb,1.); }'));
+      gl.attachShader(p, mk(gl.VERTEX_SHADER, '#version 300 es\nuniform float uZ; void main(){ vec2 p=vec2(float((gl_VertexID<<1)&2), float(gl_VertexID&2)); gl_Position=vec4(p*2.-1.,uZ,1.); }'));
+      gl.attachShader(p, mk(gl.FRAGMENT_SHADER, '#version 300 es\nprecision highp float; precision highp int;\nuniform sampler2D uC; uniform ivec2 uOff; uniform ivec2 uSize; uniform float uS; uniform vec2 uT; uniform vec2 uOrg; out vec4 oC;\nvoid main(){ ivec2 p; if(uS>0.){ vec2 f=gl_FragCoord.xy*uS+uT, r=f-uOrg, z=vec2(uSize); if(r.x<0.||r.y<0.||r.x>=z.x||r.y>=z.y) discard; p=clamp(ivec2(f-z*floor(f/z)),ivec2(0),uSize-1); } else p=(ivec2(gl_FragCoord.xy)+uOff)%uSize; vec4 c=texelFetch(uC,p,0); if(c.a<.5) discard; oC=vec4(c.rgb,1.); }'));
       gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
-      C = { prog: p, uC: gl.getUniformLocation(p, 'uC'), uOff: gl.getUniformLocation(p, 'uOff'), uSize: gl.getUniformLocation(p, 'uSize'), fb: gl.createFramebuffer(), tex: null, rb: null, w: 0, h: 0, valid: null };
+      C = { prog: p, uC: gl.getUniformLocation(p, 'uC'), uOff: gl.getUniformLocation(p, 'uOff'), uSize: gl.getUniformLocation(p, 'uSize'), uS: gl.getUniformLocation(p, 'uS'), uT: gl.getUniformLocation(p, 'uT'), uOrg: gl.getUniformLocation(p, 'uOrg'), uZ: gl.getUniformLocation(p, 'uZ'), k: 0, fb: gl.createFramebuffer(), tex: null, rb: null, w: 0, h: 0, valid: null };
     } catch (e) { console.error('cache:', e.message); this.cacheFail = true; return null; }
   }
   if (C.tex) gl.deleteTexture(C.tex);
@@ -4382,8 +4386,11 @@ GLR.frame = function () {
   const bi0 = this.bi; this.palette(); if (this.bi !== bi0) this.invalidate();
   const W = this.cvs.width, H = this.cvs.height, k = bK;
   const bgs = window.__bg || '#19606b'; if (bgs !== this.bgs) { this.bgs = bgs; this.invalidate(); }
-  if (k !== this.lastK) { this.lastK = k; this.stableK = 0; this.invalidate(); } else this.stableK++;
+  if (k !== this.lastK) { this.lastK = k; this.stableK = 0; if (!this.zoomLite) this.invalidate(); } else this.stableK++;
   const useCache = this.cacheOn && !this.cacheFail;
+  const K = this.C;
+  if (K && K.valid && K.k !== k && this.stableK >= 6) this.invalidate(); /* zoom sudah berhenti: gambar tajam sekali */
+  const stretch = useCache && this.zoomLite && K && K.valid && K.k !== k && K.w === W + 2 * GLR_CM && K.h === H + 2 * GLR_CM;
   let camx = cam.x, camy = cam.y, ox = 0, oy = 0;
   if (useCache) {
     /* kamera dibulatkan ke piksel penuh, dan lapisan 2D (bangunan, pohon) ikut dibulatkan sama persis agar tidak bergoyang terhadap tanah */
@@ -4391,7 +4398,7 @@ GLR.frame = function () {
     camx = (ox + W / 2) / k; camy = -(oy + H / 2) / k;
     offX = k * cam.x - ox; offY = H + oy + k * cam.y;
   }
-  const C = useCache && this.stableK >= 6 ? this.cacheSetup(W, H) : null; /* selama zoom masih bergerak, gambar langsung */
+  const C = useCache && !stretch && this.stableK >= 6 ? this.cacheSetup(W, H) : null;
   const bg = hex3(bgs); gl.clearColor(bg[0], bg[1], bg[2], 1); gl.clearDepth(1);
   gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE);
   gl.useProgram(this.prog); const L = this.loc;
@@ -4412,7 +4419,7 @@ GLR.frame = function () {
         const xa = Math.max(nx, v[0]), xb = Math.min(nx, v[0]) + C.w;
         if (ny > v[1]) todo.push([xa, v[1] + C.h, xb, ny + C.h]); else if (ny < v[1]) todo.push([xa, ny, xb, v[1]]);
       }
-      v = C.valid = [nx, ny];
+      v = C.valid = [nx, ny]; C.k = k;
     }
     for (const r of this.dirtyW) {
       const x0 = Math.max(v[0], Math.floor(r[0] * k) - 1), x1 = Math.min(v[0] + C.w, Math.ceil(r[2] * k) + 1), y0 = Math.max(v[1], Math.floor(-r[3] * k) - 1), y1 = Math.min(v[1] + C.h, Math.ceil(-r[1] * k) + 1);
@@ -4444,16 +4451,26 @@ GLR.frame = function () {
   gl.viewport(0, 0, W, H); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   gl.uniform2f(L.uCam, camx, camy); gl.uniform2f(L.uRes, W, H); gl.uniform1i(L.uPass, C ? 2 : 0);
   const hx = W / 2 / k, hy = H / 2 / k;
-  const seen = this.drawChunks(camx - hx, camy - hy, camx + hx, camy + hy, !!C);
+  if (stretch) {
+    /* cache diregangkan lebih dulu di kedalaman paling depan, sehingga medan di bawahnya tidak dihitung lagi */
+    const s = K.k / k;
+    gl.useProgram(K.prog); gl.depthFunc(gl.ALWAYS);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, K.tex);
+    gl.uniform1i(K.uC, 1); gl.uniform2i(K.uSize, K.w, K.h); gl.uniform1f(K.uZ, -1); gl.uniform1f(K.uS, s);
+    gl.uniform2f(K.uT, camx * K.k - W / 2 * s, -camy * K.k - H / 2 * s); gl.uniform2f(K.uOrg, K.valid[0], K.valid[1]);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindTexture(gl.TEXTURE_2D, null); gl.activeTexture(gl.TEXTURE0); gl.depthFunc(gl.LEQUAL); gl.useProgram(this.prog);
+  }
+  const seen = PT.skip === 'air' && C ? 0 : this.drawChunks(camx - hx, camy - hy, camx + hx, camy + hy, !!C);
   if (C) {
     const md = (a, b) => ((a % b) + b) % b;
     gl.useProgram(C.prog); gl.disable(gl.DEPTH_TEST);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, C.tex);
-    gl.uniform1i(C.uC, 1); gl.uniform2i(C.uOff, md(ox, C.w), md(oy, C.h)); gl.uniform2i(C.uSize, C.w, C.h);
+    gl.uniform1f(C.uS, 0); gl.uniform1f(C.uZ, 0); gl.uniform1i(C.uC, 1); gl.uniform2i(C.uOff, md(ox, C.w), md(oy, C.h)); gl.uniform2i(C.uSize, C.w, C.h);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindTexture(gl.TEXTURE_2D, null); gl.activeTexture(gl.TEXTURE0); gl.enable(gl.DEPTH_TEST);
   }
-  this.how = C ? 'cache' : 'langsung'; this.redraw = C ? px / (W * H) : 1;
+  this.how = C ? 'cache' : stretch ? 'regang' : 'langsung'; this.redraw = C ? px / (W * H) : 1;
   this.drawn = C ? drawn : seen; this.ms = performance.now() - t0; this.msAvg = this.msAvg * .9 + this.ms * .1;
 };
 /* petak berubah (dari aksi pemain): paksa pindai ulang segera */
@@ -4475,21 +4492,41 @@ function perfTick(now, renderMs) {
 }
 
 /* ===== uji performa: kamera digerakkan otomatis (diam, geser, zoom), cache hidup dan mati, lalu hasilnya ditampilkan agar bisa difoto ===== */
-const PT = { on: false, el: null, steps: [], res: [], i: 0, t0: null, prev: 0, ms: [], cpu: 0, redraw: 0, save: null, base: null, next: 0, secs: 5, warm: 1.5, dayF: 1 };
+const PT = { on: false, el: null, steps: [], res: [], i: 0, t0: null, prev: 0, ms: [], cpu: 0, redraw: 0, save: null, base: null, next: 0, secs: 5, warm: 1.5, dayF: 1, skip: null, layers: false, demo: false, busy: false };
+PT.ramai = true;
+try { PT.ramai = localStorage.getItem('kotaNusa.ptworld') !== '0'; } catch (e) {}
+PT.setWorld = function (v) { this.ramai = !!v; try { localStorage.setItem('kotaNusa.ptworld', v ? '1' : '0'); } catch (e) {} };
+PT.run = async function (layers) {
+  if (this.on || this.busy || state !== 'play') return;
+  if (!this.ramai) { this.start(layers); return; }
+  this.busy = true; closeMenu();
+  const t0 = Date.now();
+  try { await saveGame(true, true); } catch (e) {}
+  if (!(localSavedAt >= t0)) { this.busy = false; toast('Kota belum bisa disimpan, jadi dunia uji tidak dibuka. Pilih Dunia uji: Kotaku.', ''); return; }
+  noSave = true; this.demo = true;
+  toast('Menyiapkan kota ramai…', '');
+  S.speed = 0; buildStress();
+  setTimeout(() => { this.busy = false; this.start(layers); }, 6000); /* beri waktu gambar bangunan dibuat */
+};
+/* selesai dari dunia uji: muat ulang supaya kota asli kembali */
+PT.leave = function () { if (this.demo) location.reload(); };
 PT.box = function (css, html) {
   if (this.el) this.el.remove();
   const e = document.createElement('div'); e.id = 'ptest'; e.style.cssText = 'position:absolute;inset:0;z-index:90;display:flex;flex-direction:column;align-items:center;font:600 13px/1.45 system-ui,sans-serif;color:#eafff4;' + css;
   e.innerHTML = html; $('app').appendChild(e); this.el = e; return e;
 };
-PT.start = function () {
+const PT_LAYERS = { '': 'lengkap', air: 'tanpa air', objek: 'tanpa bangunan & pohon', efek: 'tanpa efek layar', res: 'resolusi 75%' };
+PT.start = function (layers) {
   if (this.on || state !== 'play') return;
   closeMenu();
-  this.save = { x: cam.x, y: cam.y, z: cam.z, speed: S.speed, cache: GLR.cacheOn, q: qScale, glow: glowBake };
+  this.save = { x: cam.x, y: cam.y, z: cam.z, speed: S.speed, cache: GLR.cacheOn, q: qScale, glow: glowBake, zl: GLR.zoomLite }; this.layers = !!layers;
   S.speed = 0; qScale = 1; resize(); zTarget = null; cam.z = snapZ(cam.z); clampCam();
   this.base = { x: cam.x, y: cam.y, z: cam.z };
   this.steps = []; for (const c of GLR.on ? [true, false] : [null]) for (const m of ['diam', 'geser', 'zoom']) this.steps.push({ c, m, g: null });
+  if (GLR.on) this.steps.splice(3, 0, { c: true, m: 'zoom', g: null, z: false });
   /* malam: cahaya digabung vs satu-satu, dengan cache tanah hidup */
   for (const m of ['diam', 'geser']) for (const g of [true, false]) this.steps.push({ c: GLR.on ? true : null, m, g });
+  if (layers) this.steps = Object.keys(PT_LAYERS).filter(s => GLR.on || s !== 'air').map(s => ({ c: GLR.on ? true : null, m: 'geser', g: null, layer: s }));
   this.res = []; this.i = 0; this.on = true; this.arm();
   const e = this.box('justify-content:flex-start;padding-top:64px;', '<div style="background:rgba(6,14,18,.85);padding:8px 14px;border-radius:12px;text-align:center"><div id="ptMsg"></div><button id="ptStop" style="margin-top:6px;font:700 13px system-ui;padding:6px 16px;border-radius:8px;border:0;background:#e8f6ee;color:#10231a">Batal</button></div>');
   e.querySelector('#ptStop').addEventListener('click', () => PT.end(true));
@@ -4500,9 +4537,11 @@ PT.arm = function () {
   cam.x = this.base.x; cam.y = this.base.y; cam.z = this.base.z; zTarget = null;
   if (st.c !== null) { GLR.cacheOn = st.c; GLR.invalidate(); }
   this.dayF = st.g === null ? 1 : 0; glowBake = st.g === null ? this.save.glow : st.g;
+  GLR.zoomLite = st.z === false ? false : true; this.skip = st.layer || null;
+  const q = st.layer === 'res' ? .75 : 1; if (qScale !== q) { qScale = q; resize(); }
   this.t0 = null; this.ms = []; this.cpu = 0; this.redraw = 0; this.next = 0;
 };
-PT.name = st => st.g !== null ? 'malam ' + st.m + ' · cahaya ' + (st.g ? 'ringan' : 'lama') : st.m + (st.c === null ? '' : ' · ' + (st.c ? 'cache' : 'tanpa'));
+PT.name = st => st.layer !== undefined ? PT_LAYERS[st.layer] : st.m === 'zoom' && st.c ? 'zoom · ' + (st.z === false ? 'lama' : 'regang') : st.g !== null ? 'malam ' + st.m + ' · cahaya ' + (st.g ? 'ringan' : 'lama') : st.m + (st.c === null ? '' : ' · ' + (st.c ? 'cache' : 'tanpa'));
 PT.label = function () {
   const st = this.steps[this.i], m = this.el && this.el.querySelector('#ptMsg');
   if (m) m.textContent = 'Menguji ' + (this.i + 1) + '/' + this.steps.length + ': ' + PT.name(st) + '. Jangan sentuh layar.';
@@ -4527,26 +4566,26 @@ PT.tick = function (now) {
 };
 PT.stats = function (st) {
   const a = this.ms.slice().sort((x, y) => x - y), n = a.length || 1, sum = a.reduce((x, y) => x + y, 0) || 1;
-  return { m: st.m, c: st.c, g: st.g, fps: n * 1000 / sum, p95: a[Math.min(n - 1, Math.floor(n * .95))] || 0, slow: a.filter(v => v > 34.5).length * 100 / n, cpu: this.cpu / n, redraw: this.redraw * 100 / n };
+  return { m: st.m, c: st.c, g: st.g, z: st.z, layer: st.layer, fps: n * 1000 / sum, p95: a[Math.min(n - 1, Math.floor(n * .95))] || 0, slow: a.filter(v => v > 34.5).length * 100 / n, cpu: this.cpu / n, redraw: this.redraw * 100 / n };
 };
 PT.info = function () {
   let gpu = '';
   try { if (GLR.gl) { const x = GLR.gl.getExtension('WEBGL_debug_renderer_info'); gpu = String(GLR.gl.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : GLR.gl.RENDERER)); } } catch (e) {}
-  return (GLR.on ? 'WebGL2 ' + ['', 'Rendah', 'Sedang', 'Tinggi'][GLR.pref] : 'Klasik') + ' · ' + cv.width + 'x' + cv.height + ' · peta ' + N + ' · zoom ' + (this.base.z * dpr / SSA).toFixed(2) + (gpu ? ' · ' + gpu : '');
+  return (this.demo ? 'Kota ramai · ' : 'Kotaku · ') + (GLR.on ? 'WebGL2 ' + ['', 'Rendah', 'Sedang', 'Tinggi'][GLR.pref] : 'Klasik') + ' · ' + cv.width + 'x' + cv.height + ' · peta ' + N + ' · zoom ' + (this.base.z * dpr / SSA).toFixed(2) + (gpu ? ' · ' + gpu : '');
 };
 PT.end = function (cancel) {
   if (!this.on) return;
   this.on = false;
   const s = this.save, info = this.info();
-  GLR.cacheOn = s.cache; glowBake = s.glow; GLR.invalidate(); S.speed = s.speed; qScale = s.q; resize(); cam.x = s.x; cam.y = s.y; cam.z = s.z; zTarget = null; clampCam();
+  GLR.cacheOn = s.cache; glowBake = s.glow; GLR.zoomLite = s.zl; this.skip = null; GLR.invalidate(); S.speed = s.speed; qScale = s.q; resize(); cam.x = s.x; cam.y = s.y; cam.z = s.z; zTarget = null; clampCam();
   AR.acc = 0; AR.n = 0;
-  if (cancel) { if (this.el) this.el.remove(); this.el = null; toast('Uji performa dibatalkan', ''); return; }
+  if (cancel) { if (this.el) this.el.remove(); this.el = null; toast('Uji performa dibatalkan', ''); this.leave(); return; }
   const rows = this.res.map(r => '<tr><td style="text-align:left">' + PT.name(r) + '</td><td>' + r.fps.toFixed(1) + '</td><td>' + r.p95.toFixed(0) + '</td><td>' + r.slow.toFixed(0) + '%</td><td>' + r.cpu.toFixed(1) + '</td></tr>').join('');
   const text = 'Revolvee uji performa\n' + info + '\n' + this.res.map(r => PT.name(r) + ': ' + r.fps.toFixed(1) + ' fps, p95 ' + r.p95.toFixed(0) + ' ms, lambat ' + r.slow.toFixed(0) + '%, cpu ' + r.cpu.toFixed(1) + ' ms, gambar ulang ' + r.redraw.toFixed(0) + '%').join('\n');
   const btn = 'font:700 13px system-ui;padding:8px 16px;border-radius:10px;border:0;background:#e8f6ee;color:#10231a;margin:0 6px';
   const e = this.box('justify-content:center;background:rgba(4,10,14,.82);padding:12px;', '<div style="background:#0f1e24;border-radius:14px;padding:14px;max-width:96%;max-height:92%;overflow:auto"><div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:4px"><div style="font-size:15px;font-weight:800">Hasil uji performa</div><div><button id="ptCopy" style="' + btn + '">Salin</button><button id="ptClose" style="' + btn + '">Tutup</button></div></div><table style="border-collapse:collapse;text-align:right;width:100%;font-size:12px;line-height:1.25" cellpadding="2"><tr style="opacity:.7"><th style="text-align:left">Skenario</th><th>fps</th><th>p95 ms</th><th>lambat</th><th>cpu ms</th></tr>' + rows + '</table><div id="ptInfo" style="opacity:.75;font-size:11px;margin:4px 0;max-width:420px"></div><div style="opacity:.75;font-size:11px;max-width:340px">Lambat = bingkai lebih dari 34 ms. Simulasi dijeda selama uji.</div></div>');
   e.querySelector('#ptInfo').textContent = info;
-  e.querySelector('#ptClose').addEventListener('click', () => { e.remove(); PT.el = null; });
+  e.querySelector('#ptClose').addEventListener('click', () => { e.remove(); PT.el = null; PT.leave(); });
   e.querySelector('#ptCopy').addEventListener('click', async () => { try { await navigator.clipboard.writeText(text); toast('Hasil disalin', 'good'); } catch (err) { toast('Tidak bisa menyalin. Foto layar saja.', ''); } });
 };
 
@@ -4593,7 +4632,7 @@ function render(now, runSim) {
   lightsQ.length = 0; glowQ.length = 0;
   const night = nightF > .12;
   const sMin = x0 + y0, sMax = x1 + y1;
-  for (let s = sMin; s <= sMax; s++) {
+  for (let s = sMin; s <= sMax && PT.skip !== 'objek'; s++) {
     for (let x = Math.max(x0, s - y1); x <= Math.min(x1, s - y0); x++) {
       const y = s - x, i = y * N + x, t = type[i], px = pxOf(x, y), LF = hgt[i] * HU, py = pyOf(x, y) - LF;
       if (px < cxL - 40 || px > cxR + 40 || py < cyT - 20 || py > cyB + 110 + LF) continue;
@@ -4641,7 +4680,7 @@ function render(now, runSim) {
         else { drawConstruct(sp, cn.from ? zoneSprite(t, cn.from, vr[i]) : null, cx, cy, pr, i); continue; }
       }
       blit(sp, cx, cy);
-      if (t >= T_R && t <= T_I && lvl[i] && !fire[i]) { const pc = zoneProblem(i); if (pc) drawWarn(cx, cy, lvl[i], pc); }
+      if (t >= T_R && t <= T_I && lvl[i] && !fire[i]) { const pc = zoneProblem(i); if (pc && !PT.demo) drawWarn(cx, cy, lvl[i], pc); }
       if (night && sp.lights.length) {
         if (glowBake) glowQ.push(sp, cx, cy);
         else for (const L of sp.lights) lightsQ.push(cx - sp.ax + L[0], cy - sp.ay + L[1], L[2]);
@@ -4658,7 +4697,7 @@ function render(now, runSim) {
 
   setW();
   /* bayangan awan yang melintas pelan */
-  if (nightF < .6) {
+  if (nightF < .6 && PT.skip !== 'efek') {
     ctx.fillStyle = 'rgba(8,40,50,' + (.07 * (1 - nightF)) + ')';
     const span = N * TW, spy = N * TH;
     for (const [a, b, sz] of CLOUDS) {
@@ -4716,13 +4755,13 @@ function render(now, runSim) {
     ctx.globalCompositeOperation = 'source-over';
   }
   const wdt = Math.min(.1, Math.max(0, tms - wxLast)); wxLast = tms;
-  drawRain(wdt);
+  if (PT.skip !== 'efek') drawRain(wdt);
   /* vinyet halus supaya mata tertuju ke tengah peta */
   if (!render.vg || render.vg.w !== vw || render.vg.h !== vh) {
     const gr = ctx.createRadialGradient(vw / 2, vh / 2, Math.min(vw, vh) * .45, vw / 2, vh / 2, Math.max(vw, vh) * .78);
     gr.addColorStop(0, 'rgba(6,20,26,0)'); gr.addColorStop(1, 'rgba(6,20,26,.32)'); render.vg = { w: vw, h: vh, gr };
   }
-  ctx.fillStyle = render.vg.gr; ctx.fillRect(0, 0, vw, vh);
+  if (PT.skip !== 'efek') { ctx.fillStyle = render.vg.gr; ctx.fillRect(0, 0, vw, vh); }
   render.dayF = dayF;
 }
 /* ===== Layar muat: animasi murni CSS (transform/opacity), JS hanya mengurus progres, tips, dan parallax ringan ===== */
@@ -5728,10 +5767,14 @@ function menuSet(b) {
   seg('Resolusi gambar', RES.map((r, k) => [String(k), r.n]), String(resLv), v => setRes(+v));
   seg('Grafik', [['0', 'Klasik'], ['1', 'Rendah'], ['2', 'Sedang'], ['3', 'Tinggi']], String(GLR.pref), v => GLR.setPref(+v));
   seg('Cache tanah', [['1', 'Hidup'], ['0', 'Mati']], GLR.cacheOn ? '1' : '0', v => GLR.setCache(v === '1'));
+  seg('Zoom ringan', [['1', 'Hidup'], ['0', 'Mati']], GLR.zoomLite ? '1' : '0', v => GLR.setZoomLite(v === '1'));
   seg('Cahaya malam', [['1', 'Ringan'], ['0', 'Lama']], glowBake ? '1' : '0', v => setGlowBake(v === '1'));
   seg('Info performa', [['0', 'Mati'], ['1', 'Hidup']], PERF.on ? '1' : '0', v => perfSet(v === '1'));
+  seg('Dunia uji', [['1', 'Kota ramai'], ['0', 'Kotaku']], PT.ramai ? '1' : '0', v => PT.setWorld(v === '1'));
   { const r = el('div', 'set'), bt = el('button', 'cta', 'Uji performa'); bt.style.cssText = 'font-size:14px;min-height:42px;flex:none;padding:0 16px';
-    r.appendChild(el('span', null, 'Ukur kelancaran di HP ini (±40 detik)')); bt.addEventListener('click', () => PT.start()); r.appendChild(bt); o.appendChild(r); }
+    r.appendChild(el('span', null, 'Ukur kelancaran di HP ini (±75 detik)')); bt.addEventListener('click', () => PT.run()); r.appendChild(bt); o.appendChild(r); }
+  { const r = el('div', 'set'), bt = el('button', 'cta', 'Uji lapisan'); bt.style.cssText = 'font-size:14px;min-height:42px;flex:none;padding:0 16px';
+    r.appendChild(el('span', null, 'Cari bagian yang paling berat (±35 detik)')); bt.addEventListener('click', () => PT.run(true)); r.appendChild(bt); o.appendChild(r); }
   seg('Ukuran teks', [['0.8', 'Kecil'], ['0.88', 'Standar'], ['1', 'Besar'], ['1.15', 'Sangat besar']], String(TS), v => setTS(v));
   seg('Suara', [[true, 'Nyala'], [false, 'Mati']], S.sound, v => { S.sound = v; dirty.save = true; });
   seg('Garis kisi', [[true, 'Nyala'], [false, 'Mati']], S.grid, v => { S.grid = v; dirty.save = true; });
@@ -5900,6 +5943,27 @@ function buildDemo() {
   dirty.maps = true; recalcMaps(); computeStats();
 }
 
+/* kota ramai untuk uji performa: isinya selalu sama, kota pemain disimpan dulu dan tidak ditimpa */
+function buildStress() {
+  const r = mulberry(7), side = Math.min(80, N - 4), O = (N - side) >> 1, E = O + side;
+  for (let i = 0; i < NN; i++) { type[i] = T_GRASS; lvl[i] = 0; bid[i] = 0; org[i] = -1; fire[i] = 0; hgt[i] = 0; terr[i] = G_LAND; vr[i] = (r() * 4) | 0; }
+  const river = O + Math.floor(side * .62);
+  for (let y = 0; y < N; y++) for (let x = river; x < river + 4; x++) terr[y * N + x] = G_WATER;
+  for (let y = O; y < E; y++) for (let x = O; x < E; x++) {
+    const i = y * N + x;
+    if ((x - O) % 6 === 3 || (y - O) % 6 === 3) { type[i] = T_ROAD; continue; }
+    if (terr[i] === G_WATER) continue;
+    const q = r();
+    if (q < .08) { terr[i] = G_TREE; continue; }
+    const z = (Math.floor((x - O) / 12) + Math.floor((y - O) / 12)) % 4;
+    type[i] = z === 0 ? T_C : z === 2 ? T_I : T_R; lvl[i] = 1 + ((r() * 3) | 0);
+  }
+  abandonAt.clear(); consAt.clear(); computeDepth(); tileCache.clear();
+  cars.length = 0; peds.length = 0; boats.length = 0; fx.length = 0;
+  S.maxPop = 0; dirty.maps = dirty.zones = true; recalcMaps(); computeStats();
+  GLR.waterCnt = -1; GLR.tv++; GLR.invalidate();
+  cam.z = snapZ(zOfS(.85)); zTarget = null; const c = N >> 1; cam.x = 0; cam.y = c * TH; clampCam();
+}
 function enterPlay() {
   state = 'play'; $('title').hidden = true; $('region').hidden = true; $('hud').hidden = false; $('dock').hidden = false;
   closeTray(); setTool('hand'); lastHud = {}; fitCam();
