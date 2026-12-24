@@ -1759,12 +1759,12 @@ function drawTree(g, ax, ay, v, bi) {
 }
 /* penghias kecil di tanah kosong: semak, bunga, batu, alang-alang, tunggul */
 function decorSprite(kind, k) {
-  const bi = biomeOf(S.seed);
-  return mkSprite('dec' + kind + '_' + bi + '_' + k, 1, 26, (g, ax, ay) => {
+  const bi = biomeOf(S.seed), m = bi * 64 + kind * 8 + k; let s = dsM[m]; if (s) return s;
+  s = mkSprite('dec' + kind + '_' + bi + '_' + k, 1, 26, (g, ax, ay) => {
     TP = BIOMES[bi].tree; SNOWY = false; const p = P(ax, ay, ((k * 29) % 7 - 3) * .06, ((k * 17) % 5 - 2) * .07, 0);
     if (kind === 1) bushV(g, p[0], p[1], .85, k); else if (kind === 2) flowers(g, p[0], p[1], 1, k); else if (kind === 3) rocks(g, p[0], p[1], .75, bi === 1 ? 1 : 0);
     else if (kind === 4) reeds(g, p[0], p[1], 1.1); else { g.fillStyle = '#7a5a3a'; g.fillRect(p[0] - 3, p[1] - 3, 6, 3); g.fillStyle = '#c9a26a'; g.beginPath(); g.ellipse(p[0], p[1] - 3, 3, 1.3, 0, 0, TAU); g.fill(); }
-  }, { organic: true, sk: .38 });
+  }, { organic: true, sk: .38 }); if (s !== EMPTY_SP) dsM[m] = s; return s;
 }
 
 /* variasi bentuk tingkat menengah: tiap jenis punya 4 siluet (satu di antaranya bentuk dasar) */
@@ -1863,15 +1863,21 @@ const DRAWERS = {
   I1: [1, 40, drawI1], I2: [1, 60, drawI2], I3: [1, 74, drawI3]
 };
 const BDRAW = { polisi: [1, 54, drawPolisi], pemadam: [1, 60, drawPemadam], klinik: [1, 54, drawKlinik], sekolah: [1, 60, drawSekolah], taman: [1, 50, drawTaman], pltd: [1, 56, drawPltd], pltu: [2, 100, drawPltu], plts: [2, 30, drawPlts], air: [1, 66, drawAir] };
+const zsM = [], bsM = [], tsM = [], dsM = [];
 function zoneSprite(t, L, v) {
+  const m = (t - 2) * 32 + L * 8 + (v & 7); let s = zsM[m]; if (s) return s;
   const name = 'RCI'[t - 2] + L, d = DRAWERS[name], key = name + '_' + (v & 7);
-  return mkSprite(key, d[0], d[1], (g, ax, ay, lt) => d[2](g, ax, ay, v & 7, lt));
+  s = mkSprite(key, d[0], d[1], (g, ax, ay, lt) => d[2](g, ax, ay, v & 7, lt)); if (s !== EMPTY_SP) zsM[m] = s; return s;
 }
 function bldSprite(id) {
+  let s = bsM[id]; if (s) return s;
   const k = BLD[id].k, d = BDRAW[k];
-  return mkSprite('b_' + k, d[0], d[1], (g, ax, ay, lt) => d[2](g, ax, ay, lt));
+  s = mkSprite('b_' + k, d[0], d[1], (g, ax, ay, lt) => d[2](g, ax, ay, lt)); if (s !== EMPTY_SP) bsM[id] = s; return s;
 }
-function treeSprite(v) { v = ((v % 12) + 12) % 12; const bi = biomeOf(S.seed); return mkSprite('tree' + bi + '_' + v, 1, 56, (g, ax, ay) => drawTree(g, ax, ay, v, bi), { organic: true, sk: .55 }); }
+function treeSprite(v) {
+  v = ((v % 12) + 12) % 12; const bi = biomeOf(S.seed), m = bi * 12 + v; let s = tsM[m]; if (s) return s;
+  s = mkSprite('tree' + bi + '_' + v, 1, 56, (g, ax, ay) => drawTree(g, ax, ay, v, bi), { organic: true, sk: .55 }); if (s !== EMPTY_SP) tsM[m] = s; return s;
+}
 /* ===== Simulasi: peta pengaruh, statistik, ekonomi, pertumbuhan, kebakaran, misi ===== */
 const cars = [], fx = [], peds = [], boats = [];
 const RCAP = [0, 4, 12, 30], CCAP = [0, 3, 9, 22], ICAP = [0, 5, 14, 32];
@@ -2426,8 +2432,9 @@ function boatSprite(k) {
   }, { sh: [.1, 2] });
 }
 function pedSprite(c, fr) {
+  const memo = c.spr || (c.spr = [null, null]); if (memo[fr]) return memo[fr];
   const key = 'ped' + c.kind + c.shirt + c.skin + c.pant + fr;
-  return mkSprite(key, 1, 16, (g, ax, ay) => {
+  const made = mkSprite(key, 1, 16, (g, ax, ay) => {
     const s = c.kind === 'anak' ? .78 : 1, x = ax, y = ay;
     const leg = fr ? 1.1 : -1.1;
     g.fillStyle = c.pant; g.fillRect(x - 1.8 * s + leg * .5, y - 5 * s, 1.5 * s, 5 * s); g.fillRect(x + .3 * s - leg * .5, y - 5 * s, 1.5 * s, 5 * s);
@@ -2437,7 +2444,7 @@ function pedSprite(c, fr) {
     disc(g, x, y - 12.6 * s, 2.5 * s, c.skin);
     if (c.kind === 'hijab') { disc(g, x, y - 13 * s, 3 * s, c.shirt === '#f4f1e8' ? '#c9a0d9' : '#f4f1e8'); disc(g, x, y - 12.2 * s, 1.9 * s, c.skin); }
     else { g.fillStyle = '#2a1d16'; g.beginPath(); g.arc(x, y - 13 * s, 2.6 * s, Math.PI, 0); g.fill(); }
-  }, { sh: [.06, 1.6] });
+  }, { sh: [.06, 1.6] }); if (made !== EMPTY_SP) memo[fr] = made; return made;
 }
 /* ===== Penggambar peta ===== */
 const cv = $('c'); let ctx = cv.getContext('2d');
@@ -2554,13 +2561,17 @@ const uv = (px, py, u, v) => [px + (u - v) * TW / 2, py + (u + v) * TH / 2 - (zU
    bersentuhan di sudut) memakai tinggi yang sama = tinggi dasar tertinggi di kelompoknya, paling banyak +1 dari dasar petak sendiri.
    Dengan begitu dua petak jalan bertetangga selalu punya tepi bersama yang persis sama tinggi, juga pada tikungan miring. */
 function roadVertexZ(x, y, cx, cy) {
-  const vx = x + cx, vy = y + cy, tx = [vx - 1, vx, vx, vx - 1], ty = [vy - 1, vy - 1, vy, vy];
-  const me = cx === 0 ? (cy === 0 ? 2 : 1) : (cy === 0 ? 3 : 0), h0 = hgt[y * N + x];
-  const rd = [isRoad(tx[0], ty[0]), isRoad(tx[1], ty[1]), isRoad(tx[2], ty[2]), isRoad(tx[3], ty[3])];
-  const seen = [false, false, false, false]; seen[me] = true; let m = h0, ch = true;
+  const vx = x + cx, vy = y + cy, h0 = hgt[y * N + x];
+  const me = cx === 0 ? (cy === 0 ? 2 : 1) : (cy === 0 ? 3 : 0);
+  /* petak k: 0=(vx-1,vy-1) 1=(vx,vy-1) 2=(vx,vy) 3=(vx-1,vy); disimpan sebagai bit supaya tidak membuat larik tiap panggilan */
+  const rd = (isRoad(vx - 1, vy - 1) ? 1 : 0) | (isRoad(vx, vy - 1) ? 2 : 0) | (isRoad(vx, vy) ? 4 : 0) | (isRoad(vx - 1, vy) ? 8 : 0);
+  let seen = 1 << me, m = h0, ch = true;
   while (ch) {
     ch = false;
-    for (let k = 0; k < 4; k++) if (seen[k]) for (const j of [(k + 1) & 3, (k + 3) & 3]) if (!seen[j] && rd[j]) { seen[j] = true; ch = true; const hh = hgt[ty[j] * N + tx[j]]; if (hh > m) m = hh; }
+    for (let k = 0; k < 4; k++) if (seen >> k & 1) for (let d = 1; d <= 3; d += 2) {
+      const j = (k + d) & 3;
+      if (!(seen >> j & 1) && (rd >> j & 1)) { seen |= 1 << j; ch = true; const hh = hgt[(j < 2 ? vy - 1 : vy) * N + (j === 1 || j === 2 ? vx : vx - 1)]; if (hh > m) m = hh; }
+    }
   }
   return Math.min(m, h0 + 1);
 }
@@ -2570,8 +2581,8 @@ function roadCorners(x, y) { return [roadVertexZ(x, y, 0, 0), roadVertexZ(x, y, 
 function roadZ(fx, fy) {
   const x = Math.floor(fx), y = Math.floor(fy); if (!inb(x, y)) return 0;
   if (type[y * N + x] !== T_ROAD) return hgt[y * N + x];
-  const c = roadCorners(x, y), u = fx - x, v = fy - y;
-  return c[0] * (1 - u) * (1 - v) + c[1] * u * (1 - v) + c[2] * u * v + c[3] * (1 - u) * v;
+  const u = fx - x, v = fy - y;
+  return roadVertexZ(x, y, 0, 0) * (1 - u) * (1 - v) + roadVertexZ(x, y, 1, 0) * u * (1 - v) + roadVertexZ(x, y, 1, 1) * u * v + roadVertexZ(x, y, 0, 1) * (1 - u) * v;
 }
 /* bidang miring terbaik (kuadrat terkecil) untuk gambar 2D cadangan: z - dasar = a + b*u + c*v; null = datar */
 function rampOf(x, y) {
@@ -2583,6 +2594,7 @@ function rampOf(x, y) {
 function rampCode(x, y) { const c = roadCorners(x, y), h = hgt[y * N + x]; return (c[0] === h && c[1] === h && c[2] === h && c[3] === h) ? '' : 'R' + c.join(','); }
 function quadUV(px, py, u0, v0, u1, v1, col) { poly(ctx, [uv(px, py, u0, v0), uv(px, py, u1, v0), uv(px, py, u1, v1), uv(px, py, u0, v1)], col); }
 function diamond(px, py, fill, stroke, inset) {
+  SG.ov = true;
   const k = inset || 0;
   ctx.beginPath(); ctx.moveTo(px, py + k * TH / 2); ctx.lineTo(px + TW / 2 - k * TW / 2, py + TH / 2); ctx.lineTo(px, py + TH - k * TH / 2); ctx.lineTo(px - TW / 2 + k * TW / 2, py + TH / 2); ctx.closePath();
   if (fill) { ctx.fillStyle = fill; ctx.fill(); }
@@ -3274,20 +3286,20 @@ function speckle(c, key) {
 }
 let bK = 1, offX = 0, offY = 0;
 /* uji 14: sprite digambar GPU. Semua sprite masuk lembar atlas 2048 (maks 8), lalu digambar sekaligus di kanvas tanah. */
-const SG = { pref: true, on: false, used: false, gl: null, pages: [], map: new Map(), v: new Float32Array(10 * 6 * 4096), n: 0, box: [], calls: 0, fail: '' };
+const SG = { pref: true, on: false, used: false, gl: null, pages: [], map: new Map(), v: new Float32Array(14 * 8192), n: 0, ov: false, ovPrev: true, hid: false, box: [], calls: 0, fail: '' };
 try { SG.pref = localStorage.getItem('kotaNusa.sgl') !== '0'; } catch (e) {}
 SG.set = function (v) { this.pref = !!v; try { localStorage.setItem('kotaNusa.sgl', v ? '1' : '0'); } catch (e) {} };
 SG.init = function (gl) {
   const sh = (t, src) => { const o = gl.createShader(t); gl.shaderSource(o, src); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; };
-  let pick = ''; for (let i = 0; i < 8; i++) pick += 'if(p==' + i + ')c=texture(uA[' + i + '],vT);';
+  let pick = ''; for (let i = 0; i < 8; i++) pick += (i ? 'else ' : '') + 'if(p==' + i + ')c=texture(uA[' + i + '],vT);';
   const p = gl.createProgram();
-  gl.attachShader(p, sh(gl.VERTEX_SHADER, '#version 300 es\nlayout(location=0)in vec2 aP;layout(location=1)in vec2 aT;layout(location=2)in vec3 aQ;layout(location=3)in vec3 aC;uniform vec2 uR;out vec2 vT;out vec3 vQ;out vec3 vC;void main(){vT=aT;vQ=aQ;vC=aC;gl_Position=vec4(aP.x/uR.x*2.-1.,1.-aP.y/uR.y*2.,0.,1.);}'));
-  gl.attachShader(p, sh(gl.FRAGMENT_SHADER, '#version 300 es\nprecision highp float;uniform sampler2D uA[8];in vec2 vT;in vec3 vQ;in vec3 vC;out vec4 o;void main(){int p=int(floor(vQ.x+.5));vec4 c=vec4(vC,1.);' + pick + 'c*=vQ.y;if(vQ.z>.5)c.a=0.;o=c;}'));
+  gl.attachShader(p, sh(gl.VERTEX_SHADER, '#version 300 es\nlayout(location=0)in vec4 aR;layout(location=1)in vec4 aT;layout(location=2)in vec3 aQ;layout(location=3)in vec3 aC;uniform vec2 uR;out vec2 vT;flat out vec3 vQ;flat out vec3 vC;void main(){vec2 k=vec2(float(gl_VertexID&1),float(gl_VertexID>>1));vec2 p=aR.xy+k*aR.zw;vT=mix(aT.xy,aT.zw,k);vQ=aQ;vC=aC;gl_Position=vec4(p.x/uR.x*2.-1.,1.-p.y/uR.y*2.,0.,1.);}'));
+  gl.attachShader(p, sh(gl.FRAGMENT_SHADER, '#version 300 es\nprecision highp float;uniform sampler2D uA[8];in vec2 vT;flat in vec3 vQ;flat in vec3 vC;out vec4 o;void main(){int p=int(floor(vQ.x+.5));vec4 c=vec4(vC,1.);' + pick + 'c*=vQ.y;if(vQ.z>.5)c.a=0.;o=c;}'));
   gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
   this.gl = gl; this.prog = p; this.uR = gl.getUniformLocation(p, 'uR'); this.pages = []; this.map = new Map(); this.n = 0;
   gl.useProgram(p); gl.uniform1iv(gl.getUniformLocation(p, 'uA[0]'), [0, 1, 2, 3, 4, 5, 6, 7]);
   this.vao = gl.createVertexArray(); this.vb = gl.createBuffer(); gl.bindVertexArray(this.vao); gl.bindBuffer(gl.ARRAY_BUFFER, this.vb);
-  [[2, 0], [2, 8], [3, 16], [3, 28]].forEach((a, i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, a[0], gl.FLOAT, false, 40, a[1]); });
+  [[4, 0], [4, 16], [3, 32], [3, 44]].forEach((a, i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, a[0], gl.FLOAT, false, 56, a[1]); gl.vertexAttribDivisor(i, 1); });
   gl.bindVertexArray(null);
 };
 SG.begin = function () {
@@ -3296,9 +3308,26 @@ SG.begin = function () {
   try { if (this.gl !== GLR.gl) this.init(GLR.gl); this.on = this.used = true; }
   catch (e) { this.fail = String(e.message || e); this.pref = false; console.error(this.fail); }
 };
+/* uji 16: cari kotak piksel yang berisi; bagian kosong tidak diunggah dan tidak digambar */
+SG.trim = function (c, smooth) {
+  const w = c.width, h = c.height; let d;
+  try { d = new Uint32Array(c.getContext('2d').getImageData(0, 0, w, h).data.buffer); } catch (e) { return [0, 0, w, h]; }
+  let x0 = w, y0 = h, x1 = 0, y1 = 0;
+  for (let y = 0; y < h; y++) { const r = y * w; for (let x = 0; x < w; x++) if (d[r + x] >>> 24) { if (x < x0) x0 = x; if (x >= x1) x1 = x + 1; if (y < y0) y0 = y; y1 = y + 1; } }
+  if (x1 <= x0) return null;
+  if (smooth) { x0 = Math.max(0, x0 - 1); y0 = Math.max(0, y0 - 1); x1 = Math.min(w, x1 + 1); y1 = Math.min(h, y1 + 1); }
+  return [x0, y0, x1 - x0, y1 - y0];
+};
 SG.place = function (c, smooth) {
-  const gl = this.gl, w = c.width + 2, h = c.height + 2, S = 2048;
+  const gl = this.gl, S = 2048, t = this.trim(c, smooth);
+  if (!t) { const e = { empty: true }; this.map.set(c, e); return e; }
+  const [ox, oy, tw, th] = t, w = tw + 2, h = th + 2;
   if (w > S || h > S) return null;
+  let src = c;
+  if (tw !== c.width || th !== c.height) {
+    src = this.tmp || (this.tmp = document.createElement('canvas')); src.width = tw; src.height = th;
+    src.getContext('2d', { willReadFrequently: true }).drawImage(c, ox, oy, tw, th, 0, 0, tw, th);
+  }
   for (let pass = 0; pass < 2; pass++) {
     for (let k = 0; k <= this.pages.length && k < 8; k++) {
       let P = this.pages[k];
@@ -3313,10 +3342,11 @@ SG.place = function (c, smooth) {
       let r = P.sh.find(r => h <= r.h && h > r.h * .75 && r.x + w <= S);
       if (!r && P.y + h <= S) { r = { x: 0, y: P.y, h }; P.sh.push(r); P.y += h; }
       if (!r) continue;
-      const e = { k, x: r.x + 1, y: r.y + 1, w: c.width, h: c.height }; r.x += w;
+      const e = { k, x: r.x + 1, y: r.y + 1, w: tw, h: th, ox, oy, cw: c.width, ch: c.height }; r.x += w;
       gl.activeTexture(gl.TEXTURE0 + k); gl.bindTexture(gl.TEXTURE_2D, P.t);
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, e.x, e.y, gl.RGBA, gl.UNSIGNED_BYTE, c);
+      LOG.up++;
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, e.x, e.y, gl.RGBA, gl.UNSIGNED_BYTE, src);
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
       gl.activeTexture(gl.TEXTURE0);
       this.map.set(c, e); return e;
@@ -3327,16 +3357,24 @@ SG.place = function (c, smooth) {
   return null;
 };
 SG.quad = function (x, y, w, h, u0, v0, u1, v1, page, al, add, r, g, b) {
-  if ((this.n + 6) * 10 > this.v.length) this.flush();
-  const v = this.v; let o = this.n * 10;
-  for (const [i, j] of [[0, 0], [1, 0], [0, 1], [0, 1], [1, 0], [1, 1]]) {
-    v[o++] = x + i * w; v[o++] = y + j * h; v[o++] = i ? u1 : u0; v[o++] = j ? v1 : v0; v[o++] = page; v[o++] = al; v[o++] = add; v[o++] = r; v[o++] = g; v[o++] = b;
-  }
-  this.n += 6;
+  if ((this.n + 1) * 14 > this.v.length) this.flush();
+  const v = this.v, o = this.n * 14;
+  v[o] = x; v[o + 1] = y; v[o + 2] = w; v[o + 3] = h; v[o + 4] = u0; v[o + 5] = v0; v[o + 6] = u1; v[o + 7] = v1;
+  v[o + 8] = page; v[o + 9] = al; v[o + 10] = add; v[o + 11] = r; v[o + 12] = g; v[o + 13] = b;
+  this.n++;
 };
 SG.img = function (c, x, y, w, h, al, add, smooth) {
   const e = this.map.get(c) || this.place(c, !!smooth); if (!e) return false;
-  this.quad(x, y, w, h, e.x / 2048, e.y / 2048, (e.x + e.w) / 2048, (e.y + e.h) / 2048, e.k, al, add, 0, 0, 0); return true;
+  if (e.empty) return true;
+  const sx = w / e.cw, sy = h / e.ch;
+  this.quad(x + e.ox * sx, y + e.oy * sy, e.w * sx, e.h * sy, e.x / 2048, e.y / 2048, (e.x + e.w) / 2048, (e.y + e.h) / 2048, e.k, al, add, 0, 0, 0); return true;
+};
+/* gambar GPU yang berada di depan efek 2D (api, konstruksi) harus menghapus efek di belakangnya */
+SG.cut = function (c, x, y, w, h) {
+  const b = this.box;
+  for (let i = 0; i < b.length; i += 4) if (x < b[i + 2] && x + w > b[i] && y < b[i + 3] && y + h > b[i + 1]) {
+    const op = ctx.globalCompositeOperation; ctx.globalCompositeOperation = 'destination-out'; ctx.drawImage(c, x, y, w, h); ctx.globalCompositeOperation = op; return;
+  }
 };
 SG.tint = function (r, g, b, a) { this.quad(0, 0, cv.width, cv.height, 0, 0, 0, 0, -1, a, 0, r / 255, g / 255, b / 255); };
 /* kotak efek kanvas 2D (asap, api, peringatan, konstruksi): sprite yang lebih depan harus menghapusnya */
@@ -3349,22 +3387,16 @@ SG.flush = function () {
   gl.useProgram(this.prog); gl.uniform2f(this.uR, cv.width, cv.height);
   this.pages.forEach((P, k) => { gl.activeTexture(gl.TEXTURE0 + k); gl.bindTexture(gl.TEXTURE_2D, P.t); });
   gl.activeTexture(gl.TEXTURE0);
-  gl.bindVertexArray(this.vao); gl.bindBuffer(gl.ARRAY_BUFFER, this.vb); gl.bufferData(gl.ARRAY_BUFFER, this.v.subarray(0, this.n * 10), gl.DYNAMIC_DRAW);
-  gl.drawArrays(gl.TRIANGLES, 0, this.n); gl.bindVertexArray(null);
+  gl.bindVertexArray(this.vao); gl.bindBuffer(gl.ARRAY_BUFFER, this.vb); gl.bufferData(gl.ARRAY_BUFFER, this.v, gl.DYNAMIC_DRAW, 0, this.n * 14);
+  gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.n); gl.bindVertexArray(null);
   gl.disable(gl.BLEND); if (dep) gl.enable(gl.DEPTH_TEST);
   this.n = 0; this.calls++;
 };
 function blit(sp, wx, wy, k = 1) {
   const s = bK / SSA * k;
   const x = Math.round(bK * (wx - cam.x) + offX) - Math.round(sp.axp * s), y = Math.round(bK * (wy - cam.y) + offY) - Math.round(sp.ayp * s), w = Math.round(sp.wp * s), h = Math.round(sp.hp * s);
-  if (SG.on && SG.img(sp.c, x, y, w, h, 1, 0)) {
-    const b = SG.box;
-    for (let i = 0; i < b.length; i += 4) if (x < b[i + 2] && x + w > b[i] && y < b[i + 3] && y + h > b[i + 1]) {
-      const op = ctx.globalCompositeOperation; ctx.globalCompositeOperation = 'destination-out'; ctx.drawImage(sp.c, x, y, w, h); ctx.globalCompositeOperation = op; break;
-    }
-    return;
-  }
-  ctx.drawImage(sp.c, x, y, w, h);
+  if (SG.on && SG.img(sp.c, x, y, w, h, 1, 0)) { if (SG.box.length) SG.cut(sp.c, x, y, w, h); return; }
+  SG.ov = true; ctx.drawImage(sp.c, x, y, w, h);
 }
 function fr(wx, wy, ww, hh) {
   ctx.fillRect(Math.round(bK * (wx - cam.x) + offX), Math.round(bK * (wy - cam.y) + offY), Math.max(1, Math.round(ww * bK)), Math.max(1, Math.round(hh * bK)));
@@ -3372,6 +3404,7 @@ function fr(wx, wy, ww, hh) {
 const AP = 1 / SSA;
 /* gambar bangunan yang sedang dibangun: pondasi tanah, lalu bangunan naik dari bawah dengan perancah kayu dan debu */
 function drawConstruct(sp, old, cx, cy, p, seed) {
+  SG.ov = true;
   const u = bK, s = bK / SSA, X = Math.round(bK * (cx - cam.x) + offX), Y = Math.round(bK * (cy - cam.y) + offY);
   const dx = X - Math.round(sp.axp * s), dy = Y - Math.round(sp.ayp * s), W = Math.round(sp.wp * s), H = Math.round(sp.hp * s);
   const fw = TW * .40 * u, fh = TH * .40 * u, hi = u >= .55, lw = Math.max(1, Math.round(u * 1.1)), ru = v => Math.max(1, Math.round(v * u));
@@ -3504,7 +3537,7 @@ function drawWarn(cx, cy, L, code) {
   if (SG.on) {
     let c = warnCv[code];
     if (!c) { c = warnCv[code] = document.createElement('canvas'); c.width = c.height = 42; warnIcon(c.getContext('2d'), 21, 21, 3, code); }
-    const w = 14 * bK; SG.img(c, X - w / 2, Y - w / 2, w, w, 1, 0, true); return;
+    const w = 14 * bK; SG.img(c, X - w / 2, Y - w / 2, w, w, 1, 0, true); if (SG.box.length) SG.cut(c, X - w / 2, Y - w / 2, w, w); return;
   }
   warnIcon(ctx, X, Y, bK, code);
 }
@@ -3520,6 +3553,7 @@ function warnIcon(g, X, Y, bK, code) {
 }
 
 function drawFlames(cx, cy, seed) {
+  SG.ov = true;
   for (let k = 0; k < 3; k++) {
     const ph = tms * 7 + seed + k * 2.1, fl = .75 + .25 * Math.sin(ph), ox = (k - 1) * 8, H = Math.round((11 + k % 2 * 4) * fl);
     for (let r = 0; r < H; r++) {
@@ -3644,6 +3678,7 @@ function rainTarget() {
 function drawRain(dt) {
   rainF += (rainTarget() - rainF) * Math.min(1, dt * .6);
   if (rainF < .02) return;
+  SG.ov = true;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = 'rgba(46,72,92,' + (.2 * rainF) + ')'; ctx.fillRect(0, 0, vw, vh);
   ctx.strokeStyle = 'rgba(205,225,245,' + (.5 * rainF) + ')'; ctx.lineWidth = 1; ctx.beginPath();
@@ -3656,9 +3691,23 @@ function drawRain(dt) {
   ctx.stroke();
 }
 const CLOUDS = [[.1, .2, 1], [.55, .1, .8], [.8, .6, 1.1], [.3, .75, .9]];
+let cloudCv = null;
+function cloudCanvas() {
+  if (cloudCv) return cloudCv;
+  const c = document.createElement('canvas'); c.width = 208; c.height = 70; const g = c.getContext('2d', { willReadFrequently: true });
+  g.fillStyle = 'rgba(8,40,50,.07)';
+  for (const [dx, dy, rx] of [[0, 0, 70], [-50, 8, 46], [52, 10, 52], [8, -12, 40]]) { g.beginPath(); g.ellipse(100 + dx, 34 + dy, rx, rx * .42, 0, 0, Math.PI * 2); g.fill(); }
+  return cloudCv = c;
+}
 
 const setW = () => ctx.setTransform(dpr * cam.z, 0, 0, dpr * cam.z, dpr * (vw / 2 - cam.x * cam.z), dpr * (vh / 2 - cam.y * cam.z));
 const setI = () => ctx.setTransform(1, 0, 0, 1, 0, 0);
+const vg = { el: null, w: 0, h: 0, on: true };
+function setVignette(on) {
+  if (!vg.el) { vg.el = document.createElement('div'); vg.el.id = 'vg'; vg.el.style.cssText = 'position:absolute;inset:0;pointer-events:none;will-change:transform'; cv.after(vg.el); }
+  if (vg.w !== vw || vg.h !== vh) { vg.w = vw; vg.h = vh; vg.el.style.background = 'radial-gradient(circle at 50% 50%, rgba(6,20,26,0) ' + Math.round(Math.min(vw, vh) * .45) + 'px, rgba(6,20,26,.32) ' + Math.round(Math.max(vw, vh) * .78) + 'px)'; }
+  if (on !== vg.on) { vg.on = on; vg.el.style.display = on ? '' : 'none'; }
+}
 /* ===== Pratinjau rencana bangun: peta digelapkan, kisi, jangkauan efek, petak rencana, penanda ===== */
 const PLAN_COL = { 0: 'rgba(70,235,110,.6)', 1: 'rgba(70,235,110,.22)', 2: 'rgba(255,90,70,.62)', 3: 'rgba(160,165,175,.55)' };
 /* petak jalan berwarna dan bernomor: hijau = kas cukup, kuning = kurang, biru = jembatan, putih pudar = jalan yang sudah ada */
@@ -3686,6 +3735,7 @@ function drawRays(p, z) {
 function drawPlan(x0, y0, x1, y1) {
   const tl = TOOLS[view.tool], p = view.plan;
   if (!tl || tl.mode === 'hand') return;
+  SG.ov = true;
   const z = cam.z;
   ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = 'rgba(4,6,10,.34)'; ctx.fillRect(0, 0, vw, vh); ctx.restore();
   ctx.beginPath();
@@ -4497,7 +4547,7 @@ GLR.drawChunks = function (vx0, vy0, vx1, vy1, water) {
     const xa = cx * CS, ya = cy * CS, xb = Math.min(N, xa + CS), yb = Math.min(N, ya + CS);
     if ((xb - ya) * 32 + 4 < vx0 || (xa - yb) * 32 - 4 > vx1 || (xb + yb) * 16 + 40 < vy0 || (xa + ya) * 16 - 80 > vy1) continue;
     const c = this.chunks[cy * this.nc + cx];
-    if (!c.built || c.dirty) { this.buildChunk(cx, cy); c.built = true; }
+    if (!c.built || c.dirty) { LOG.mesh++; this.buildChunk(cx, cy); c.built = true; }
     const n = water ? c.wn : c.n;
     if (!n) continue;
     gl.bindVertexArray(water ? c.wvao : c.vao); gl.drawElements(gl.TRIANGLES, n, c.u32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, 0); drawn++;
@@ -4526,7 +4576,7 @@ GLR.frame = function () {
     camx = (ox + W / 2) / k; camy = -(oy + H / 2) / k;
     offX = k * cam.x - ox; offY = H + oy + k * cam.y;
   }
-  const C = useCache && !stretch && this.stableK >= 6 ? this.cacheSetup(W, H) : null;
+  const C = useCache && !stretch && (this.stableK >= 6 || (K && K.valid && K.k === k)) ? this.cacheSetup(W, H) : null;
   const bg = hex3(bgs); gl.clearColor(bg[0], bg[1], bg[2], 1); gl.clearDepth(1);
   gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE);
   gl.useProgram(this.prog); const L = this.loc;
@@ -4555,6 +4605,7 @@ GLR.frame = function () {
     }
     this.dirtyW.length = 0;
     if (todo.reduce((a, r) => a + (r[2] - r[0]) * (r[3] - r[1]), 0) > C.w * C.h) todo = [[v[0], v[1], v[0] + C.w, v[1] + C.h]];
+    if (todo.reduce((a, r) => a + (r[2] - r[0]) * (r[3] - r[1]), 0) > W * H * .5) LOG.bake++;
     if (todo.length) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, C.fb); gl.enable(gl.SCISSOR_TEST); gl.uniform1i(L.uPass, 1);
       const md = (a, b) => ((a % b) + b) % b;
@@ -4579,17 +4630,28 @@ GLR.frame = function () {
   gl.viewport(0, 0, W, H); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   gl.uniform2f(L.uCam, camx, camy); gl.uniform2f(L.uRes, W, H); gl.uniform1i(L.uPass, C ? 2 : 0);
   const hx = W / 2 / k, hy = H / 2 / k;
+  let seen = 0;
   if (stretch) {
-    /* cache diregangkan lebih dulu di kedalaman paling depan, sehingga medan di bawahnya tidak dihitung lagi */
-    const s = K.k / k;
-    gl.useProgram(K.prog); gl.depthFunc(gl.ALWAYS);
+    /* uji 15: saat zoom, tanah diambil dari cache yang diregangkan. Yang dihitung ulang hanya air dan tepi layar di luar cache. */
+    const q = K.k / k, tx = camx * K.k - W / 2 * q, ty = -camy * K.k - H / 2 * q;
+    gl.uniform1i(L.uPass, 2); seen = this.drawChunks(camx - hx, camy - hy, camx + hx, camy + hy, true);
+    gl.useProgram(K.prog); gl.disable(gl.DEPTH_TEST);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, K.tex);
-    gl.uniform1i(K.uC, 1); gl.uniform2i(K.uSize, K.w, K.h); gl.uniform1f(K.uZ, -1); gl.uniform1f(K.uS, s);
-    gl.uniform2f(K.uT, camx * K.k - W / 2 * s, -camy * K.k - H / 2 * s); gl.uniform2f(K.uOrg, K.valid[0], K.valid[1]);
+    gl.uniform1i(K.uC, 1); gl.uniform2i(K.uSize, K.w, K.h); gl.uniform1f(K.uZ, 0); gl.uniform1f(K.uS, q);
+    gl.uniform2f(K.uT, tx, ty); gl.uniform2f(K.uOrg, K.valid[0], K.valid[1]);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    gl.bindTexture(gl.TEXTURE_2D, null); gl.activeTexture(gl.TEXTURE0); gl.depthFunc(gl.LEQUAL); gl.useProgram(this.prog);
-  }
-  const seen = PT.skip === 'air' && C ? 0 : this.drawChunks(camx - hx, camy - hy, camx + hx, camy + hy, !!C);
+    gl.bindTexture(gl.TEXTURE_2D, null); gl.activeTexture(gl.TEXTURE0); gl.enable(gl.DEPTH_TEST); gl.useProgram(this.prog);
+    const cl = v => Math.max(0, v);
+    const x0 = Math.min(W, cl(Math.ceil((K.valid[0] - tx) / q))), x1 = Math.max(x0, Math.min(W, Math.floor((K.valid[0] + K.w - tx) / q)));
+    const y0 = Math.min(H, cl(Math.ceil((K.valid[1] - ty) / q))), y1 = Math.max(y0, Math.min(H, Math.floor((K.valid[1] + K.h - ty) / q)));
+    gl.uniform1i(L.uPass, 0); gl.enable(gl.SCISSOR_TEST);
+    for (const [ax, ay, bx, by] of [[0, 0, x0, H], [x1, 0, W, H], [x0, 0, x1, y0], [x0, y1, x1, H]]) {
+      if (bx <= ax || by <= ay) continue;
+      gl.scissor(ax, ay, bx - ax, by - ay);
+      seen += this.drawChunks(camx + (ax - W / 2) / k, camy + (H / 2 - by) / k, camx + (bx - W / 2) / k, camy + (H / 2 - ay) / k, false);
+    }
+    gl.disable(gl.SCISSOR_TEST);
+  } else seen = PT.skip === 'air' && C ? 0 : this.drawChunks(camx - hx, camy - hy, camx + hx, camy + hy, !!C);
   if (C) {
     const md = (a, b) => ((a % b) + b) % b;
     gl.useProgram(C.prog); gl.disable(gl.DEPTH_TEST);
@@ -4644,7 +4706,10 @@ PT.box = function (css, html) {
   e.innerHTML = html; $('app').appendChild(e); this.el = e; return e;
 };
 const PT_LAYERS = { '': 'lengkap', air: 'tanpa air', objek: 'tanpa bangunan & pohon', efek: 'tanpa efek layar', res: 'resolusi 75%' };
+const LOG = { up: 0, mesh: 0, bake: 0, seen: [0, 0, 0], sum: null, lt: 0, ltSeen: 0, po: null };
+try { LOG.po = new PerformanceObserver(l => { for (const e of l.getEntries()) LOG.lt += e.duration; }); LOG.po.observe({ entryTypes: ['longtask'] }); } catch (e) { LOG.po = null; }
 PT.start = function (layers) {
+  LOG.sum = { n: 0, cpu: 0, up: 0, mesh: 0, bake: 0, none: 0, js: 0, max: 0 };
   if (this.on || state !== 'play') return;
   closeMenu();
   this.save = { x: cam.x, y: cam.y, z: cam.z, speed: S.speed, cache: GLR.cacheOn, q: qScale, glow: glowBake, zl: GLR.zoomLite }; this.layers = !!layers;
@@ -4680,6 +4745,12 @@ PT.tick = function (now) {
   const el = (now - this.t0) / 1000, ms = now - this.prev; this.prev = now;
   const st = this.steps[this.i], b = this.base;
   if (el > this.warm) { this.ms.push(ms); this.cpu += renderMs; this.redraw += GLR.on ? GLR.redraw : 1; }
+  /* jeda panjang: catat apa yang dikerjakan sejak bingkai sebelumnya */
+  { const now3 = [LOG.up, LOG.mesh, LOG.bake], d = now3.map((v, i) => v - LOG.seen[i]); LOG.seen = now3;
+    if (LOG.po) for (const e of LOG.po.takeRecords()) LOG.lt += e.duration;
+    const jsDt = LOG.lt - LOG.ltSeen; LOG.ltSeen = LOG.lt;
+    if (el > this.warm && ms > 100 && jsDt > ms * .5) LOG.sum.js++;
+    if (el > this.warm && ms > 100) { const g = LOG.sum, c = renderMs > 50; g.n++; g.max = Math.max(g.max, ms); if (c) g.cpu++; if (d[0]) g.up++; if (d[1]) g.mesh++; if (d[2]) g.bake++; if (!c && !d[0] && !d[1] && !d[2]) g.none++; } }
   if (el > this.warm + this.secs) {
     this.res.push(this.stats(st));
     if (++this.i >= this.steps.length) { this.end(false); return; }
@@ -4699,12 +4770,12 @@ PT.stats = function (st) {
 PT.info = function () {
   let gpu = '';
   try { if (GLR.gl) { const x = GLR.gl.getExtension('WEBGL_debug_renderer_info'); gpu = String(GLR.gl.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : GLR.gl.RENDERER)); } } catch (e) {}
-  return (this.demo ? 'Kota ramai · ' : 'Kotaku · ') + 'Sprite ' + (SG.pref && GLR.on ? 'GPU' : 'Lama') + ' · ' + (GLR.on ? 'WebGL2 ' + ['', 'Rendah', 'Sedang', 'Tinggi'][GLR.pref] : 'Klasik') + ' · ' + cv.width + 'x' + cv.height + ' · peta ' + N + ' · zoom ' + (this.base.z * dpr / SSA).toFixed(2) + (gpu ? ' · ' + gpu : '');
+  return 'uji 16 · ' + (this.demo ? 'Kota ramai · ' : 'Kotaku · ') + 'Sprite ' + (SG.pref && GLR.on ? 'GPU' : 'Lama') + ' · ' + (GLR.on ? 'WebGL2 ' + ['', 'Rendah', 'Sedang', 'Tinggi'][GLR.pref] : 'Klasik') + ' · ' + cv.width + 'x' + cv.height + ' · peta ' + N + ' · zoom ' + (this.base.z * dpr / SSA).toFixed(2) + (gpu ? ' · ' + gpu : '');
 };
 PT.end = function (cancel) {
   if (!this.on) return;
   this.on = false;
-  const s = this.save, info = this.info();
+  const s = this.save, g = LOG.sum, info = this.info() + ' · Jeda >100 ms: ' + g.n + ' (terlama ' + g.max.toFixed(0) + ' ms; CPU berat ' + g.cpu + ', unggah sprite ' + g.up + ', susun medan ' + g.mesh + ', gambar ulang tanah ' + g.bake + ', tanpa sebab tercatat ' + g.none + (LOG.po ? ', di antaranya JS sibuk ' + g.js : '') + ')';
   GLR.cacheOn = s.cache; glowBake = s.glow; GLR.zoomLite = s.zl; this.skip = null; GLR.invalidate(); S.speed = s.speed; qScale = s.q; resize(); cam.x = s.x; cam.y = s.y; cam.z = s.z; zTarget = null; clampCam();
   AR.acc = 0; AR.n = 0;
   if (cancel) { if (this.el) this.el.remove(); this.el = null; toast('Uji performa dibatalkan', ''); this.leave(); return; }
@@ -4723,8 +4794,9 @@ function render(now, runSim) {
   nightF = clamp((.42 - dayF) / .42, 0, 1);
   bK = dpr * cam.z; offX = dpr * vw / 2; offY = dpr * vh / 2;
   setI(); ctx.imageSmoothingEnabled = false;
-  if (GLR.on) { GLR.frame(); ctx.clearRect(0, 0, cv.width, cv.height); } else { ctx.fillStyle = window.__bg || '#19606b'; ctx.fillRect(0, 0, cv.width, cv.height); }
-  SG.begin();
+  SG.ovPrev = SG.ov; SG.ov = false;
+  if (GLR.on) { GLR.frame(); if (!SG.pref || SG.ovPrev) ctx.clearRect(0, 0, cv.width, cv.height); } else { ctx.fillStyle = window.__bg || '#19606b'; ctx.fillRect(0, 0, cv.width, cv.height); }
+  SG.begin(); if (!SG.on) SG.ov = true;
 
   const c1 = screenToTileFlat(0, 0), c2 = screenToTileFlat(vw, 0), c3 = screenToTileFlat(0, vh), c4 = screenToTileFlat(vw, vh);
   /* saat layar muat aktif area digambar lebih lebar (margin 5 petak) supaya semua petak di sekitar layar sudah jadi saat layar dibuka */
@@ -4827,7 +4899,13 @@ function render(now, runSim) {
   SG.on = false;
   setW();
   /* bayangan awan yang melintas pelan */
-  if (nightF < .6 && PT.skip !== 'efek') {
+  if (nightF < .6 && PT.skip !== 'efek' && SG.used) {
+    const span = N * TW, spy = N * TH, cc = cloudCanvas();
+    for (const [a, b, sz] of CLOUDS) {
+      const wx = ((a * span + tms * 9) % (span * 1.4)) - span * .7, wy = b * spy;
+      SG.img(cc, bK * (wx - 100 * sz - cam.x) + offX, bK * (wy - 34 * sz - cam.y) + offY, 208 * sz * bK, 70 * sz * bK, 1 - nightF, 0, true);
+    }
+  } else if (nightF < .6 && PT.skip !== 'efek') {
     ctx.fillStyle = 'rgba(8,40,50,' + (.07 * (1 - nightF)) + ')';
     const span = N * TW, spy = N * TH;
     for (const [a, b, sz] of CLOUDS) {
@@ -4839,6 +4917,7 @@ function render(now, runSim) {
     const e = fx[k];
     if (runSim) e.t += 1 / 60;
     if (e.t >= e.life) { fx.splice(k, 1); continue; }
+    SG.ov = true;
     const p = e.t / e.life, wx = pxOf(e.x, e.y), wy = pyH(e.x, e.y) + TH / 2;
     ctx.strokeStyle = 'rgba(255,255,255,' + (1 - p) + ')'; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.ellipse(wx, wy, 8 + p * 26, 4 + p * 13, 0, 0, TAU); ctx.stroke();
@@ -4864,8 +4943,8 @@ function render(now, runSim) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   const dusk = clamp((.62 - dayF) / .2, 0, 1) * (dayF > .42 ? 1 : 0);
   if (SG.used) { ctx.globalCompositeOperation = 'source-atop'; if (dusk > 0) SG.tint(255, 140, 60, dusk * .13); if (nightF > 0) SG.tint(10, 18, 70, nightF * .5); }
-  if (dusk > 0) { ctx.fillStyle = 'rgba(255,140,60,' + (dusk * .13) + ')'; ctx.fillRect(0, 0, vw, vh); }
-  if (nightF > 0) { ctx.fillStyle = 'rgba(10,18,70,' + (nightF * .5) + ')'; ctx.fillRect(0, 0, vw, vh); }
+  if (dusk > 0 && (!SG.used || SG.ov)) { ctx.fillStyle = 'rgba(255,140,60,' + (dusk * .13) + ')'; ctx.fillRect(0, 0, vw, vh); }
+  if (nightF > 0 && (!SG.used || SG.ov)) { ctx.fillStyle = 'rgba(10,18,70,' + (nightF * .5) + ')'; ctx.fillRect(0, 0, vw, vh); }
   ctx.globalCompositeOperation = 'source-over';
   if (SG.used && nightF > .12) {
     const at = (x, y, w, h, c, al) => SG.img(c, bK * (x - cam.x) + offX, bK * (y - cam.y) + offY, w * bK, h * bK, al, 1, true);
@@ -4894,12 +4973,10 @@ function render(now, runSim) {
   if (SG.used) SG.flush();
   const wdt = Math.min(.1, Math.max(0, tms - wxLast)); wxLast = tms;
   if (PT.skip !== 'efek') drawRain(wdt);
-  /* vinyet halus supaya mata tertuju ke tengah peta */
-  if (!render.vg || render.vg.w !== vw || render.vg.h !== vh) {
-    const gr = ctx.createRadialGradient(vw / 2, vh / 2, Math.min(vw, vh) * .45, vw / 2, vh / 2, Math.max(vw, vh) * .78);
-    gr.addColorStop(0, 'rgba(6,20,26,0)'); gr.addColorStop(1, 'rgba(6,20,26,.32)'); render.vg = { w: vw, h: vh, gr };
-  }
-  if (PT.skip !== 'efek') { ctx.fillStyle = render.vg.gr; ctx.fillRect(0, 0, vw, vh); }
+  /* uji 16: vinyet = lapisan CSS diam; lapisan 2D disembunyikan bila kosong */
+  setVignette(PT.skip !== 'efek');
+  const hide = SG.used && !SG.ov;
+  if (hide !== SG.hid) { SG.hid = hide; cv.style.opacity = hide ? '0' : ''; }
   render.dayF = dayF;
 }
 /* ===== Layar muat: animasi murni CSS (transform/opacity), JS hanya mengurus progres, tips, dan parallax ringan ===== */
@@ -5866,7 +5943,7 @@ function menuSet(b) {
   const c = el('div', 'card'); c.appendChild(el('h3', null, 'Penyimpanan'));
   const st = el('div', 'small'); st.id = 'saveStatus'; st.textContent = saveStatusText();
   const sv = el('button', 'cta', 'Simpan sekarang'); sv.style.fontSize = '15px'; sv.style.minHeight = '46px';
-  sv.addEventListener('click', async () => { sv.textContent = 'Menyimpan...'; await saveGame(true); sv.textContent = 'Simpan sekarang'; st.textContent = saveStatusText(); toast('Kota tersimpan', 'good'); });
+  sv.addEventListener('click', async () => { sv.textContent = 'Menyimpan...'; const ok = await saveGame(true); sv.textContent = 'Simpan sekarang'; st.textContent = saveStatusText(); if (ok) toast('Kota tersimpan', 'good'); });
   c.appendChild(st); c.appendChild(sv); L.appendChild(c);
   const dc = el('div', 'card'); dc.appendChild(el('h3', null, 'Cadangan dan pindah perangkat'));
   const nt = el('div', 'small'); nt.textContent = 'Kota dicadangkan otomatis beberapa menit sekali (3 titik pulih). Unduh berkas untuk memindahkan kota ke perangkat lain.'; dc.appendChild(nt);
@@ -5927,7 +6004,7 @@ function menuSet(b) {
   const n = el('div', 'card'); n.appendChild(el('h3', null, 'Wilayah'));
   n.appendChild(el('div', 'small', 'Simpan kota ini lalu kembali ke layar wilayah untuk memilih petak lain atau membuat kota baru.'));
   const nb = el('button', 'cta', 'Kembali ke wilayah'); nb.style.fontSize = '15px'; nb.style.minHeight = '46px'; nb.style.marginTop = '8px';
-  nb.addEventListener('click', async () => { nb.textContent = 'Menyimpan...'; await saveGame(true, true); noSave = true; location.reload(); });
+  nb.addEventListener('click', async () => { nb.textContent = 'Menyimpan...'; if (await saveGame(true, true) === false) { nb.textContent = 'Kembali ke wilayah'; return; } noSave = true; location.reload(); });
   n.appendChild(nb); L.appendChild(n);
 }
 
@@ -6044,15 +6121,16 @@ async function cloudWrite(json, t) {
   catch (e) { cloud.ok = false; cloud.err = String(e && e.code || e && e.message || e); }
   cloud.busy = false;
 }
-let noSave = false;
+let noSave = false, saveWarnAt = -3e5;
 async function saveGame(force, bk) {
   if (state !== 'play' || noSave) return;
   const now = Date.now();
   if (!force && !dirty.save) return;
   dirty.save = false; lastSave = now;
   let json;
-  try { const p = pack(); json = JSON.stringify(p); rotateBackup(localStorage.getItem(SAVE_KEY), bk); localStorage.setItem(SAVE_KEY, json); localSavedAt = p.t; } catch (e) { json = null; toast('Gagal menyimpan di HP. Penyimpanan mungkin penuh.', ''); }
+  try { const p = pack(); json = JSON.stringify(p); rotateBackup(localStorage.getItem(SAVE_KEY), bk); localStorage.setItem(SAVE_KEY, json); localSavedAt = p.t; } catch (e) { json = null; dirty.save = true; if (force || now - saveWarnAt > 300000) { saveWarnAt = now; toast('Gagal menyimpan di HP. Penyimpanan mungkin penuh.', ''); } }
   if (json && SLOT === 0 && cloud.ready && (force || now - cloud.last > 25000)) await cloudWrite(json, localSavedAt);
+  return !!json;
 }
 function saveStatusText() {
   const t = localSavedAt ? 'Tersimpan di HP: ' + new Date(localSavedAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + '. ' : 'Belum tersimpan di HP. ';
